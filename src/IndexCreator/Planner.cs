@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace VehicleVision.PleasanterTools.IndexCreator;
 
-public sealed class Planner(Dbms dbms, long minRecords = 10000, bool includeFilterColumns = false, int mysqlPrefix = 100)
+public sealed class Planner(Dbms dbms, long minRecords = 10000, bool includeFilterColumns = false, int mysqlPrefix = 100, bool includePeriodCalendars = false)
 {
     private readonly List<IndexSpec> indexes = [];
     private readonly List<Diagnostic> diagnostics = [];
@@ -139,6 +139,22 @@ public sealed class Planner(Dbms dbms, long minRecords = 10000, bool includeFilt
         return new(indexes.DistinctBy(i => i.Signature).ToArray(), diagnostics.Distinct().ToArray());
     }
 
+    public Analysis AnalyzeCalendarReview(Site target, JsonElement view)
+    {
+        indexes.Clear(); diagnostics.Clear();
+        Json.ValidateSettings(target.SiteSettings);
+        Json.ValidateView(view);
+        if (target.RecordCount >= minRecords)
+        {
+            var links = Links(target);
+            foreach (var column in CalendarColumns(target, view, links))
+            {
+                AnalyzeView(target, view, links, calendarColumn: column);
+            }
+        }
+        return new(indexes.DistinctBy(i => i.Signature).ToArray(), diagnostics.Distinct().ToArray());
+    }
+
     public Analysis Analyze(IReadOnlyList<Site> sites)
     {
         indexes.Clear(); diagnostics.Clear();
@@ -165,7 +181,15 @@ public sealed class Planner(Dbms dbms, long minRecords = 10000, bool includeFilt
 
             foreach (var v in s.SiteSettings.Get("Views").Array())
             {
+                if (v.Get("DefaultMode").Text() == "Gantt")
+                {
+                    Note(s, "Gantt period CASE and completion-date expressions require full overlap-plan review; no Gantt-specific index candidate generated.");
+                }
                 AnalyzeView(s, v, links);
+                foreach (var calendar in CalendarColumns(s, v, links))
+                {
+                    AnalyzeView(s, v, links, calendarColumn: calendar);
+                }
             }
 
             if (includeFilterColumns)
@@ -261,7 +285,31 @@ public sealed class Planner(Dbms dbms, long minRecords = 10000, bool includeFilt
             }
         }
     }
-    private void AnalyzeView(Site s, JsonElement view, HashSet<string> links, bool choiceLookup = false)
+    private IReadOnlyList<string> CalendarColumns(Site s, JsonElement view, HashSet<string> links)
+    {
+        if (view.Get("DefaultMode").Text() != "Calendar")
+        {
+            return [];
+        }
+        var name = view.Get("CalendarFromTo").Text();
+        var columns = name.Split('-');
+        if (s.ReferenceType is not ("Results" or "Issues") || s.SiteSettings.Get("DashboardParts").Array().Any()
+            || !s.SiteSettings.Get("ServerScriptsAllDisabled").Bool() && s.SiteSettings.Get("ServerScripts").Array().Any(x => !x.Get("Disabled").Bool())
+            || columns.Length is < 1 or > 2 || columns.Any(c => ColumnKind(c) != Kind.Date || links.Contains(c))
+            || columns.Length == 2 && !includePeriodCalendars)
+        {
+            Note(s, "Calendar planning requires Results or Issues, one explicit physical date column or an opted-in interval pair, without Dashboard parts or active server scripts; no calendar candidate generated.");
+            return [];
+        }
+        if (columns.Length == 2)
+        {
+            Note(s, "Calendar interval OR branch candidates are for plan review only; neither index guarantees coverage or improvement of the full overlap predicate.");
+            return columns.Distinct(StringComparer.Ordinal).ToArray();
+        }
+        Note(s, "Calendar single-date range candidate generated; interval calendars and Gantt expressions are not covered.");
+        return [name];
+    }
+    private void AnalyzeView(Site s, JsonElement view, HashSet<string> links, bool choiceLookup = false, string? calendarColumn = null)
     {
         if (view.Get("ColumnFilterExpressions").Props().Any())
         {
@@ -270,6 +318,10 @@ public sealed class Planner(Dbms dbms, long minRecords = 10000, bool includeFilt
 
         var equality = new List<Key>();
         var ranges = new List<Key>();
+        if (calendarColumn != null)
+        {
+            ranges.Add(KeyFor(calendarColumn));
+        }
         var negatives = view.Get("ColumnFilterNegatives").Array().Select(x => x.Text()).ToHashSet();
         foreach (var p in Filters(view.Get("ColumnFilterHash")))
         {
@@ -310,6 +362,18 @@ public sealed class Planner(Dbms dbms, long minRecords = 10000, bool includeFilt
             ranges.Add(new("Status"));
         }
 
+        if (Positive("Delay"))
+        {
+            if (s.ReferenceType == "Issues")
+            {
+                ranges.Add(new("Status"));
+                Note(s, "Delay uses a Status range candidate; its time-dependent ProgressRate expression is not covered by ordinary indexes.");
+            }
+            else
+            {
+                Note(s, "Delay requires Issues progress and date columns; no delay index was generated.");
+            }
+        }
         var near = Positive("NearCompletionTime");
         var overdue = Positive("Overdue");
         if (near || overdue)

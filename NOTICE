@@ -1,25 +1,23 @@
 VehicleVision.PleasanterTools.IndexCreator
-Copyright (C) 2026 PMC Co., Ltd. IT Solution Div.
+Copyright (C) PMC Co., Ltd. IT Solution Div.
 SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-PMC-Commercial
 Source: https://github.com/vehiclevisionjp/VehicleVision.PleasanterTools.IndexCreator
 
 Direct dependencies (verified 2026-10-07):
 NLog 6.2.2 - BSD-3-Clause - https://github.com/NLog/NLog
 Acornima 1.9.2 - BSD-3-Clause - https://github.com/adams85/acornima
-Microsoft.Data.SqlClient 7.1.2 - MIT - https://github.com/dotnet/SqlClient
-Npgsql 10.0.3 - PostgreSQL License - https://github.com/npgsql/npgsql
-MySqlConnector 2.6.2 - MIT - https://github.com/mysql-net/MySqlConnector
-System.Security.Cryptography.Pkcs 10.0.15 - MIT - https://www.nuget.org/packages/System.Security.Cryptography.Pkcs
-  (Pinned to a patched version; pulled in transitively by Microsoft.Data.SqlClient.)
+Microsoft.Data.SqlClient 8.0.0 - MIT - https://github.com/dotnet/SqlClient
+Npgsql 11.0.0 - PostgreSQL License - https://github.com/npgsql/npgsql
+MySqlConnector 3.0.0 - MIT - https://github.com/mysql-net/MySqlConnector
 
 Development-only npm dependencies (not included in the distribution):
-markdownlint 0.42.1 - MIT - https://github.com/DavidAnson/markdownlint
-playwright-core 1.64.1 - Apache-2.0 - https://playwright.dev
+markdownlint 0.42.2 - MIT - https://github.com/DavidAnson/markdownlint
+playwright-core 1.65.1 - Apache-2.0 - https://playwright.dev
 
 Third-party license texts are in ThirdPartyNotices.txt. Most transitive Microsoft
 packages and System.* packages are MIT; locked versions are in packages.lock.json.
-Microsoft.Data.SqlClient.SNI.runtime 7.1.0 uses Microsoft Software License Terms,
+Microsoft.Data.SqlClient.SNI.runtime 8.0.0 uses Microsoft Software License Terms,
 not MIT. Its unmodified Windows native libraries retain those separate terms.
 The redistribution conditions are reflected in LICENSING.md (exception section) and
-LICENSE-COMMERCIAL.md (conditions for recipients). Legal review is pending.
-Pleasanter reference submodule: AGPL v3, not included in distribution.
+LICENSE-COMMERCIAL.md (conditions for recipients).
+Pleasanter reference source (_reference/, fetched on demand and untracked): AGPL v3, not included in distribution.

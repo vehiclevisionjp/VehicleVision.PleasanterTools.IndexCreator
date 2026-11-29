@@ -20,6 +20,23 @@ void Reject(Action action, string name)
     throw new Exception("FAIL: " + name);
 }
 Site SiteWith(string settings, long count = 20000, string table = "Results") => new(1, table, Json.Parse(settings), count);
+ScriptExtensionTests.Run(Check, Reject);
+CalendarTests.Run(Check);
+DashboardCalendarTests.Run(Check, Reject);
+Check(Options.Parse(["plan", "/include-period-calendars"]).IncludePeriodCalendars, "Interval planning is explicit");
+Reject(() => Options.Parse(["_rds", "/include-period-calendars"]), "Interval review cannot auto-apply");
+Reject(() => Options.Parse(["plan", "/include-period-calendars", "/prune"]), "Interval review cannot prune");
+var deltaSpec = SiteDeltaPlanner.Candidate;
+Check(IndexSpec.IsManaged("Sites", deltaSpec.Name), "Shared delta index has a dedicated managed namespace");
+Check(!IndexSpec.IsManaged("Sites", "IX_vvplic_Sites_1_TenantId_0123456789abcdef"), "Sites indexes are not record-site managed indexes");
+Check(Options.Parse(["plan", "/include-site-delta"]).IncludeSiteDelta, "Delta planning requires explicit flag");
+Check(!Options.Parse(["plan"]).IncludeSiteDelta, "Delta is opt-in");
+Reject(() => Options.Parse(["views", "/include-site-delta"]), "Delta is not a view option");
+Reject(() => Options.Parse(["plan", "/sites", "synthetic.json", "/include-site-delta"]), "Delta requires live schema validation");
+var existingDelta = new ExistingIndex("Sites", deltaSpec.Name, deltaSpec.Keys);
+Check(Reconciler.Plan([], SiteDeltaPlanner.Scope([existingDelta], false), true).Count == 0, "Default prune never drops shared Sites index");
+Check(Reconciler.Plan([deltaSpec], [new("Sites", "custom_delta", deltaSpec.Keys)], true).Single().Kind == ChangeKind.Keep, "Custom delta covering index is reused");
+Reject(() => Reconciler.Plan([deltaSpec], [existingDelta with { Keys = [new("UpdatedTime"), new("TenantId")] }], false), "Delta name conflicts fail closed");
 Analysis Plan(Dbms db, string settings) => new Planner(db).Analyze([SiteWith(settings)]);
 IReadOnlyList<Diagnostic> ScriptNotes(string body, bool disabled = false) => ServerScriptDiagnostics.Analyze([SiteWith(System.Text.Json.JsonSerializer.Serialize(new { ServerScripts = new[] { new { Body = body, Disabled = disabled } } }))]);
 Check(ScriptNotes("// items.Get(1)\nconst text='view.Filters.ClassA=1';").Count == 0, "Script comments and strings are not calls");
@@ -149,6 +166,22 @@ Check(!Plan(Dbms.PostgreSQL, """{"UseNegativeFilters":true,"Views":[{"Own":true,
 Check(Plan(Dbms.PostgreSQL, """{"Views":[{"Own":true,"ColumnFilterNegatives":["ViewFilters_Own"]}]}""").Indexes.Count == 2, "Inactive negative-filter setting does not negate Own");
 Check(Plan(Dbms.PostgreSQL, """{"Views":[{"Own":true,"ColumnSorterHash":{"NumA":"desc"}}]}""").Indexes.All(i => i.Keys.Count == 2), "Own equality survives unsupported sort without claiming sort coverage");
 Analysis IssuePlan(string settings) => new Planner(Dbms.PostgreSQL, 0).Analyze([SiteWith(settings) with { ReferenceType = "Issues" }]);
+foreach (var delayDb in Enum.GetValues<Dbms>())
+{
+    var delaySite = SiteWith("{}") with { ReferenceType = "Issues" };
+    Analysis DelayQuery(string view, Site? target = null) => new Planner(delayDb, 0).AnalyzeQuery(target ?? delaySite, Json.Parse(view));
+    var delay = DelayQuery("""{"Delay":true}""");
+    Check(delay.Indexes.Single().Keys.Select(k => k.Column).SequenceEqual(["SiteId", "Status"]), "Delay adds only Status range on " + delayDb);
+    Check(delay.Diagnostics.Any(d => d.Message.Contains("time-dependent ProgressRate expression")), "Delay residual expression is explicit on " + delayDb);
+    Check(DelayQuery("""{"Delay":true,"ColumnFilterHash":{"Manager":"1"},"ColumnSorterHash":{"CreatedTime":"desc"}}""").Indexes.Single().Keys.Select(k => k.Column).SequenceEqual(["SiteId", "Manager", "Status"]), "Delay retains equality prefix and does not claim sorting on " + delayDb);
+    Check(DelayQuery("""{"Delay":true,"Own":true}""").Indexes.Count == 2, "Delay combines separate Own branches on " + delayDb);
+    Check(DelayQuery("""{"Delay":true,"Incomplete":true}""").Indexes.Count == 1, "Delay and Incomplete deduplicate Status on " + delayDb);
+    var negative = DelayQuery("""{"Delay":true,"ColumnFilterNegatives":["ViewFilters_Delay"]}""", delaySite with { SiteSettings = Json.Parse("""{"UseNegativeFilters":true}""") });
+    Check(negative.Indexes.Count == 0 && negative.Diagnostics.Any(d => d.Message.Contains("negative Delay")), "Negative Delay is not treated as positive range on " + delayDb);
+    Check(DelayQuery("""{"Delay":true,"ColumnFilterNegatives":["ViewFilters_Delay"]}""").Indexes.Count == 1, "Inactive negative option retains Delay on " + delayDb);
+    Check(DelayQuery("""{"Delay":true}""", delaySite with { ReferenceType = "Results" }).Indexes.Count == 0, "Delay does not invent Issues predicates on Results on " + delayDb);
+    Check(new Planner(delayDb, long.MaxValue).AnalyzeQuery(delaySite, Json.Parse("""{"Delay":true}""")).Indexes.Count == 0, "Delay respects workload threshold on " + delayDb);
+}
 var nearIndexes = IssuePlan("""{"Views":[{"NearCompletionTime":true}]}""").Indexes;
 Check(nearIndexes.Single().Keys.Select(k => k.Column).SequenceEqual(["SiteId", "CompletionTime"]), "Near deadline uses CompletionTime range");
 var overdueIndexes = IssuePlan("""{"Views":[{"Overdue":true}]}""").Indexes;
@@ -384,6 +417,14 @@ if (args.Contains("--integration"))
         await database.Execute($"CREATE SCHEMA IF NOT EXISTS {d.Quote(schema)}");
     }
     // 本体の MySQL は utf8mb4_general_ci で DB を作る（Definitions/Sqls/MySQL/CreateDatabase.sql）。
+    await AdminWorkloadTests.Run(dbms, cs, d, Check);
+    await AdminDirectoryWorkloadTests.Run(dbms, cs, d, Check);
+    await SitesWorkloadTests.Run(dbms, cs, d, Check);
+    await SysLogsWorkloadTests.Run(dbms, cs, d, Check);
+    await GanttWorkloadTests.Run(dbms, cs, d, Check);
+    await PeriodCalendarWorkloadTests.Run(dbms, cs, d, Check);
+    await PermissionWorkloadTests.Run(dbms, cs, d, Check);
+    await RecordPermissionWorkloadTests.Run(dbms, cs, d, Check);
     if (dbms == Dbms.MySQL)
     {
         await database.Execute("ALTER DATABASE `IndexCreatorTest` COLLATE utf8mb4_general_ci");
@@ -411,6 +452,40 @@ if (args.Contains("--integration"))
         await database.Execute($"CREATE INDEX {d.Quote("standard_" + table)} ON {d.Table(table)} ({d.Quote(table[..^1] + "Id")})");
     }
     await database.AcquireLock(default);
+    try
+    {
+        await database.ValidateColumns([SiteDeltaPlanner.Candidate], default);
+        Check(false, "Delta missing columns must stop");
+    }
+    catch (UserError)
+    {
+        Check(true, "Delta missing columns stop on " + dbms);
+    }
+    await database.Execute($"ALTER TABLE {d.Table("Sites")} ADD {d.Quote("TenantId")} int NOT NULL DEFAULT 1");
+    await database.Execute($"ALTER TABLE {d.Table("Sites")} ADD {d.Quote("UpdatedTime")} {(dbms == Dbms.SQLServer ? "datetime2" : "timestamp")} NULL");
+    await database.ValidateColumns([SiteDeltaPlanner.Candidate], default);
+    await database.Apply(Reconciler.Plan([SiteDeltaPlanner.Candidate], await database.ReadIndexes(default), false), default);
+    var deltaCatalog = await database.ReadIndexes(default);
+    Check(Reconciler.Plan([SiteDeltaPlanner.Candidate], deltaCatalog, false).Single().Kind == ChangeKind.Keep, "Shared delta roundtrip on " + dbms);
+    Check(!Reconciler.Plan([], SiteDeltaPlanner.Scope(deltaCatalog, false), true).Any(c => c.Spec.Table == "Sites"), "Ordinary prune excludes delta on " + dbms);
+    await database.Execute(d.Drop("Sites", SiteDeltaPlanner.Candidate.Name));
+    var dashboardJson = """{"DashboardParts":[{"Type":4,"CalendarSites":"1","CalendarFromTo":"DateA","View":{}}]}""";
+    await database.Execute($"INSERT INTO {d.Table("Sites")} ({d.Quote("SiteId")},{d.Quote("ReferenceType")},{d.Quote("SiteSettings")},{d.Quote("Title")}) VALUES (900,'Dashboards','{dashboardJson}','Synthetic dashboard')");
+    var dashboardInputs = await database.ReadDashboardSites(default);
+    Check(dashboardInputs.Single().SiteId == 900, "Dashboard inventory reads dedicated source on " + dbms);
+    var dashboardIndexes = DashboardCalendarPlanner.Analyze(dashboardInputs, [SiteWith("{}", 2)], dbms, 0).Indexes;
+    Check(dashboardIndexes.Count == 1 && dashboardIndexes[0].Table == "Results", "Dashboard physical target is Results on " + dbms);
+    await database.ValidateColumns(dashboardIndexes, default);
+    var dashboardChanges = Reconciler.Plan(dashboardIndexes, await database.ReadIndexes(default), false);
+    await database.Apply(dashboardChanges, default);
+    Check(Reconciler.Plan(dashboardIndexes, await database.ReadIndexes(default), false).All(c => c.Kind == ChangeKind.Keep), "Dashboard physical candidate roundtrips on " + dbms);
+    foreach (var change in dashboardChanges.Where(c => c.Kind == ChangeKind.Create))
+    {
+        await database.Execute(d.Drop(change.Spec.Table, change.Name));
+    }
+    await database.Execute($"DELETE FROM {d.Table("Sites")} WHERE {d.Quote("SiteId")}=900");
+    await DashboardCalendarIntegrationTests.Run(dbms, cs, database, d, Check);
+    await PeriodCalendarTests.Run(dbms, cs, database, d, Check);
     await using (var second = new Database(configuration))
     {
         await second.Open(default);
@@ -418,6 +493,29 @@ if (args.Contains("--integration"))
         catch (UserError) { passed++; }
     }
     var sites = await database.ReadSites(default);
+    await ScriptExtensionTests.RunDatabase(database, d, dbms, Check);
+    var delayLive = new Planner(dbms, 0).AnalyzeQuery(SiteWith("{}", 2) with { SiteId = 2, ReferenceType = "Issues" }, Json.Parse("""{"Delay":true}""")).Indexes;
+    foreach (var calendarTable in new[] { "Results", "Issues" })
+    {
+        var calendarSite = SiteWith("""{"Views":[{"DefaultMode":"Calendar","CalendarFromTo":"DateA"}]}""", 2) with { SiteId = 2, ReferenceType = calendarTable };
+        var calendarIndexes = new Planner(dbms, 0).Analyze([calendarSite]).Indexes.Where(i => i.Keys.Last().Column == "DateA").ToArray();
+        Check(calendarIndexes.Length == 1, "Live Calendar candidate on " + calendarTable);
+        await database.ValidateColumns(calendarIndexes, default);
+        await database.Apply(Reconciler.Plan(calendarIndexes, await database.ReadIndexes(default), false), default);
+        Check(Reconciler.Plan(calendarIndexes, await database.ReadIndexes(default), false).All(c => c.Kind == ChangeKind.Keep), "Live Calendar index roundtrip on " + calendarTable);
+        foreach (var calendarIndex in calendarIndexes)
+        {
+            await database.Execute(d.Drop(calendarIndex.Table, calendarIndex.Name));
+        }
+    }
+    Check(delayLive.Single().Keys.Select(k => k.Column).SequenceEqual(["SiteId", "Status"]), "Live Delay candidate is the plain Status access path");
+    await database.ValidateColumns(delayLive, default);
+    await database.Apply(Reconciler.Plan(delayLive, await database.ReadIndexes(default), false), default);
+    Check(Reconciler.Plan(delayLive, await database.ReadIndexes(default), false).All(c => c.Kind == ChangeKind.Keep), "Live Delay index roundtrips and is reused");
+    foreach (var delayIndex in delayLive)
+    {
+        await database.Execute(d.Drop(delayIndex.Table, delayIndex.Name));
+    }
     var completeLookupPlan = RecordIdLookupPlanner.Complete(new([], []), sites).Indexes;
     Check(Reconciler.Plan(completeLookupPlan, await database.ReadIndexes(default), false).All(c => c.Kind == ChangeKind.Keep), "Live standard ID indexes cover table lookup candidates");
     // 架空の設定から得た候補を3DB共通の専用テストDBで検証する。製品のplan専用制約は変えない。

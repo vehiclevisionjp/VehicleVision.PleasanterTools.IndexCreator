@@ -38,7 +38,12 @@ public static class Program
                       /min-records <count>        Minimum records per site (default: 10000)
                       /mysql-prefix <1..191>      TEXT prefix length (default: 100)
                       /include-filter-columns     Include filter controls
+                      /include-site-delta         Include the shared Sites(TenantId,UpdatedTime) index
+                      /include-period-calendars   Review interval Calendar branch candidates (plan only)
+                      /include-dashboard-calendars Review common keys across saved Dashboard Calendar targets (live plan only)
                       /include-script-queries     Plan resolved script queries for review (plan only; no prune)
+                      /extension-path <Parameters> Inspect extension files recursively
+                      /extensions-table           Inspect the live Extensions table
                       /offline                    Allow blocking index operations (maintenance window)
                       /lock-timeout <seconds>     Maximum lock wait per DDL before retrying (default: 5)
                       /exclude-tree <id,...>      Views: skip these sites and every site below them
@@ -48,6 +53,7 @@ public static class Program
                       /output <plan.sql>          Export the inspected operation plan
                     Default layout: IndexCreator beside Implem.CodeDefiner and Implem.Pleasanter.
                     Only IX_vvplic_<Results|Issues|Wikis>_<id>_<purpose>_<16 hex digits> indexes are managed.
+                    With /include-site-delta, IX_vvplic_Sites_0_TenantId_<16 hex digits> is also managed.
                     """);
                 return 0;
             }
@@ -90,15 +96,41 @@ public static class Program
             }
 
             var analysis = RecordIdLookupPlanner.Complete(
-                new Planner(config.Dbms, options.MinRecords, options.IncludeFilters, options.MysqlPrefix).Analyze(sites),
+                new Planner(config.Dbms, options.MinRecords, options.IncludeFilters, options.MysqlPrefix, options.IncludePeriodCalendars).Analyze(sites),
                 sites);
+            var dashboards = options.IncludeDashboardCalendars ? await database!.ReadDashboardSites(cancel.Token) : Array.Empty<Site>();
+            IReadOnlySet<long>? uncertainDashboardSites = null;
             if (options.IncludeScriptQueries)
             {
-                var scripts = ScriptQueryPlanner.Analyze(sites, config.Dbms, options.MinRecords, options.MysqlPrefix);
+                var extensions = new List<AnalysisExtension>();
+                if (options.ExtensionPath != null)
+                {
+                    extensions.AddRange(ExtensionInventory.ReadFiles(options.ExtensionPath));
+                }
+                if (options.ExtensionsTable)
+                {
+                    extensions.AddRange(await database!.ReadAnalysisExtensions(cancel.Token));
+                }
+                var inspection = ExtensionInventory.Inspect(sites.Concat(dashboards).ToArray(), extensions);
+                uncertainDashboardSites = inspection.UncertainSites;
+                var scripts = ScriptQueryPlanner.Analyze(sites, config.Dbms, options.MinRecords, options.MysqlPrefix, inspection.UncertainSites);
+                var mutations = ViewMutationPlanner.Analyze(sites, config.Dbms, options.MinRecords, options.MysqlPrefix, inspection.UncertainSites);
                 analysis = RecordIdLookupPlanner.Complete(new(
-                    analysis.Indexes.Concat(scripts.Indexes).ToArray(),
-                    analysis.Diagnostics.Concat(scripts.Diagnostics).ToArray()), sites);
+                    analysis.Indexes.Concat(scripts.Indexes).Concat(mutations.Indexes).ToArray(),
+                    analysis.Diagnostics.Concat(scripts.Diagnostics).Concat(mutations.Diagnostics).Concat(inspection.Diagnostics).ToArray()), sites);
+                RuntimeLog.WriteLine(ExtensionInventory.DescribeInputs(options.ExtensionPath != null, options.ExtensionsTable, extensions));
             }
+            if (options.IncludeDashboardCalendars)
+            {
+                var dashboardPlan = DashboardCalendarPlanner.Analyze(dashboards, sites, config.Dbms, options.MinRecords, options.MysqlPrefix, options.IncludePeriodCalendars, uncertainDashboardSites);
+                analysis = new(analysis.Indexes.Concat(dashboardPlan.Indexes).DistinctBy(i => i.Signature).ToArray(), analysis.Diagnostics.Concat(dashboardPlan.Diagnostics).ToArray());
+                RuntimeLog.WriteLine($"Dashboard inputs: {dashboards.Count} saved sites. Only common keys across explicit numeric target bases of saved Calendar parts are reviewed; runtime context is not covered.");
+            }
+            if (options.IncludeSiteDelta)
+            {
+                analysis = new(analysis.Indexes.Append(SiteDeltaPlanner.Candidate).ToArray(), analysis.Diagnostics);
+            }
+            existing = SiteDeltaPlanner.Scope(existing, options.IncludeSiteDelta);
             if (database != null)
             {
                 await database.ValidateColumns(analysis.Indexes, cancel.Token);

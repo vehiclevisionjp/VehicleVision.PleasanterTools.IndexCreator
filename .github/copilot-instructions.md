@@ -19,13 +19,15 @@ Pleasanter 本体は AI の事実確認専用の非追跡ソース。取り込�
 取得スクリプトの英語コンソール出力は規約どおりとする。
 
 `develop` が開発基準、`master` はリリース用。
+作業に着手する前に、これからやること・やるべきこと（作業中に見つけたものを含む）を、先に Issue にする。会話の「残りの作業」も Issue に起こし、リポジトリをまたぐ作業は、中心のリポジトリに親の Issue を起こして各リポジトリの Issue から参照する。
 初期配置後は Issue → develop から作業ブランチ → Release ビルドと影響するテスト → push →
 Draft PR（WIP:、Closes #N）。利用者の DB を変更する機能のマージはレビューを待つ。
+並行作業は `.worktrees/` 内の `git worktree`（`.gitignore` 済み）で行う。
 
 正式な要件は `_documents/` に置く。共通規約はこのファイルが単一の参照元。
 AGENTS.md は `bash scripts/sync-agents.sh` で再生成し、`--check` で同期を確認する。
 CLAUDE.md からも参照する。
-共有メモリは Internal の `VehicleVision.PleasanterTools.IndexCreator.ClaudeMemory` を使い、資格情報は記録しない。
+共有メモリは Internal の `VehicleVision.PleasanterTools.ClaudeMemory` の `IndexCreator/` フォルダを使い、資格情報は記録しない。
 メモリと正式規約が食い違ったら正式規約を優先する。
 
 README は利用者向けの製品説明と操作の入口。導入・利用・更新運用も利用者向け資料へ置く。
@@ -43,6 +45,7 @@ GitHub Actions はユーザー指定により @v7 などのメジャーバージ
 選択肢マスタは項目ごとの View とし、列は本体 Choice と同じ Value / Text / TextMini の3列に固定する。
 
 `if` / `else` / `for` / `foreach` / `while` / `using` / `lock` などの本文の `{}` は省略しない。
+用語は、一般に通じるカタカナ語を無理に漢字へ訳さない。「ボタン」を釦と書かず、「プレビュー」「スクリーンショット」「インポート」「エクスポート」を使う（下見・写し・取り込み・書き出しと書かない）。識別子（クラス名・設定名・ファイル名など）は変えない。
 <!-- AGENT-RULES:END -->
 
 NuGet（dotnet tool）は、タグの実行で `release.yml` の `publish-nuget` が nuget.org へ公開する。公開した版は取り消せない。手順は `_documents/リリース手順.md`。

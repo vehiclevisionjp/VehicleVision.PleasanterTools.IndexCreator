@@ -51,7 +51,7 @@ public static class ServerScriptDiagnostics
                     string? message = null;
                     if (node is AssignmentExpression assignment && assignment.Left is MemberExpression member
                         && member.Object is MemberExpression group && group.Object is Identifier { Name: "view" }
-                        && Property(group) is "Filters" or "Sorters")
+                        && Property(group) is "Filters" or "Sorters" or "SearchTypes")
                     {
                         message = $"Possible view.{Property(group)} mutation ({Column(Property(member))}); runtime scope and values require review.";
                     }
@@ -59,6 +59,22 @@ public static class ServerScriptDiagnostics
                         && Property(call) == "Get")
                     {
                         message = "Possible items.Get call; resolve the target and View at runtime before planning indexes.";
+                    }
+                    if (node is CallExpression { Callee: MemberExpression viewCall } && viewCall.Object is Identifier { Name: "view" }
+                        && Property(viewCall) is "FilterNegative" or "ClearFilters")
+                    {
+                        message = $"Possible view.{Property(viewCall)} call; runtime scope and arguments require review.";
+                    }
+                    if (node is AssignmentExpression dynamicAssignment && dynamicAssignment.Left is MemberExpression dynamicMember
+                        && dynamicMember.Object is MemberExpression dynamicGroup && dynamicGroup.Object is Identifier { Name: "view" }
+                        && dynamicGroup.Computed && Property(dynamicGroup) == "")
+                    {
+                        message = "Possible computed view group mutation; resolve the group, column and value before planning indexes.";
+                    }
+                    if (node is CallExpression { Callee: MemberExpression dynamicCall } && dynamicCall.Object is Identifier { Name: "view" }
+                        && dynamicCall.Computed && Property(dynamicCall) == "")
+                    {
+                        message = "Possible computed view method call; resolve the method and arguments before planning indexes.";
                     }
                     if (node is ObjectProperty property && Name(property.Key) is "ColumnFilterHash" or "ColumnSorterHash")
                     {
