@@ -9,6 +9,8 @@ Acornima 1.9.2 - BSD-3-Clause - https://github.com/adams85/acornima
 Microsoft.Data.SqlClient 8.0.0 - MIT - https://github.com/dotnet/SqlClient
 Npgsql 11.0.0 - PostgreSQL License - https://github.com/npgsql/npgsql
 MySqlConnector 3.0.0 - MIT - https://github.com/mysql-net/MySqlConnector
+Microsoft.Bcl.Cryptography 10.0.16 - MIT - https://www.nuget.org/packages/Microsoft.Bcl.Cryptography/10.0.16
+  (transitive via Microsoft.Data.SqlClient; pinned to the fixed version for GHSA-jhxf-6qff-p2jg, Issue #245)
 
 Development-only npm dependencies (not included in the distribution):
 markdownlint 0.42.2 - MIT - https://github.com/DavidAnson/markdownlint
