@@ -12,6 +12,7 @@
 # このツールは、利用者の環境にある Pleasanter のフォルダ名（`Implem.Pleasanter`、`Implem.CodeDefiner`）を、
 # コード中の文字列として扱う（Options.cs・試験）。それは取り込みではないので、Template の版では落ちてしまう。
 # そのため独自の版を残し、`using` / `namespace` の `Implem.*` だけを失敗にして、文字列としての `Implem.*` は許す。
+# もう 1 点の違いとして、この版は `*.cs` のコメント内の `_reference` を除外せず、失敗にする（Template の新しい版はコメントを検査しない）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
