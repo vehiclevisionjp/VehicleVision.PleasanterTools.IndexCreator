@@ -27,6 +27,7 @@ public static class Program
                       _views                      Create or update per-site SQL views
                       choice-lists                Plan fixed choice master views
                       _choice-lists               Create or update choice master views
+                      query-store                 Review SQL Server row-goal candidates (read-only)
                     Options (same style as Implem.CodeDefiner: start with /, a value follows):
                       /p <folder>                 Pleasanter application folder (not Parameters)
                       /y                          Apply without an interactive prompt
@@ -58,6 +59,11 @@ public static class Program
                 return 0;
             }
             var config = Configuration.Load(options);
+            if (options.Action == "query-store")
+            {
+                return await RunQueryStore(options, config, cancel.Token);
+            }
+
             if (options.Action.StartsWith("views", StringComparison.Ordinal))
             {
                 return await RunViews(options, config, cancel.Token);
@@ -194,6 +200,33 @@ public static class Program
         catch (Exception) { RuntimeLog.Error("ERROR: Operation failed. Check configuration and file access. No exception details are logged."); return 1; }
         finally { RuntimeLog.Shutdown(); }
     }
+    private static async Task<int> RunQueryStore(Options options, Configuration config, CancellationToken ct)
+    {
+        if (config.Dbms != Dbms.SQLServer)
+        {
+            throw new UserError("Query Store review requires SQL Server 2022 or later, or Azure SQL.");
+        }
+
+        await using var database = new Database(config);
+        await database.Open(ct);
+        var (state, candidates) = await database.ReadQueryStore(ct);
+        RuntimeLog.WriteLine($"Query Store: {state}. Row-goal review candidates: {candidates.Count}.");
+        RuntimeLog.WriteLine("Use representative parameters to verify results, reads and CPU before applying any hint.");
+        foreach (var candidate in candidates)
+        {
+            RuntimeLog.WriteLine(candidate.Describe());
+        }
+
+        if (options.Output != null)
+        {
+            var heading = "-- Query Store review. SQL templates are commented out. Validate and review each candidate separately.";
+            await File.WriteAllLinesAsync(options.Output, new[] { heading }.Concat(candidates.Select(c => c.ReviewSql())), ct);
+            RuntimeLog.WriteLine("Query Store review exported.");
+        }
+
+        return 0;
+    }
+
     private static async Task<int> RunViews(Options options, Configuration config, CancellationToken ct)
     {
         await using var database = options.SitesFile == null ? new Database(config, options.Offline, options.LockTimeout) : null;
