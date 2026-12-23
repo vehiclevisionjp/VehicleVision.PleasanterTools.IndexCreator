@@ -79,6 +79,10 @@ dotnet VehicleVision.PleasanterTools.IndexCreator.dll _views /y
 
 索引はオンラインで作成し、ロック待ちは `/lock-timeout`（既定5秒）で打ち切って再試行します。業務を止めずに実行できるよう設計しています。オンライン作成に対応しない SQL Server のエディションでは停止するので、保守時間帯に `/offline` を付けて実行してください。詳しくは [利用ガイド](_documents/利用ガイド.md#稼働中の環境で実行する) を参照してください。
 
+## 実行計画を調べる
+
+SQL Server 2022 以降と Azure SQL では、`query-store` で行目標を含む負荷の高い照会を確認できます。確認方法は [Query Store 診断ガイド](_documents/QueryStore診断ガイド.md) を参照してください。
+
 ## 現在の対応範囲
 
 Results・Issues・Wikis の保存ビューの通常のフィルタ・関数を伴わない並べ替え、リンク項目、サマリを解析します。式索引などの未対応条件とキーサイズの制約は [利用ガイド](_documents/利用ガイド.md) を参照してください。
