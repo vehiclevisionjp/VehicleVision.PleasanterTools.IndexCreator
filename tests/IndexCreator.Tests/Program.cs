@@ -20,6 +20,20 @@ void Reject(Action action, string name)
     throw new Exception("FAIL: " + name);
 }
 Site SiteWith(string settings, long count = 20000, string table = "Results") => new(1, table, Json.Parse(settings), count);
+var review = Options.Parse(["query-store", "/p", "/opt/pleasanter", "/output", "/tmp/review.sql", "/c"]);
+Check(review.Action == "query-store" && review.Path == "/opt/pleasanter" && review.Output == "/tmp/review.sql", "Query Store remains a live read-only action");
+foreach (var unsupported in new[] { "/sites", "/prune", "/y", "/f" })
+{
+    var optionArgs = unsupported == "/sites" ? new[] { "query-store", unsupported, "sites.json" } : new[] { "query-store", unsupported };
+    Reject(() => Options.Parse(optionArgs), "Query Store rejects incompatible index options");
+}
+var reviewSql = new QueryStoreCandidate(31, 0x0102030405060708, 17, 5, 3100, 15).ReviewSql();
+Check(reviewSql.StartsWith("-- Query ", StringComparison.Ordinal) && reviewSql.EndsWith("*/", StringComparison.Ordinal)
+    && System.Text.RegularExpressions.Regex.Replace(reviewSql, @"/\*.*?\*/", "", System.Text.RegularExpressions.RegexOptions.Singleline)
+        .Split('\n').All(line => string.IsNullOrWhiteSpace(line) || line.StartsWith("--", StringComparison.Ordinal))
+    && reviewSql.Contains("q.query_id = 31 AND q.query_hash = 0x0102030405060708 AND p.plan_id = 17", StringComparison.Ordinal)
+    && reviewSql.Contains("is_forced_plan = 1", StringComparison.Ordinal)
+    && reviewSql.Contains("sp_query_store_clear_hints", StringComparison.Ordinal), "Query Store exports guarded commented SQL only");
 ScriptExtensionTests.Run(Check, Reject);
 CalendarTests.Run(Check);
 DashboardCalendarTests.Run(Check, Reject);

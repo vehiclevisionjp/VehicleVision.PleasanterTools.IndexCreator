@@ -9,7 +9,7 @@ Pleasanter のサイト構成から必要なインデックスを計画・作成
 
 ## 配置する
 
-配布版は [v0.4.1](https://github.com/vehiclevisionjp/VehicleVision.PleasanterTools.IndexCreator/releases/tag/v0.4.1) です。Release の Assets から ZIP と SHA256 を取得してください。ZIP は OS・アーキテクチャ共通です。
+配布版は [v0.5.0](https://github.com/vehiclevisionjp/VehicleVision.PleasanterTools.IndexCreator/releases/tag/v0.5.0) です。Release の Assets から ZIP と SHA256 を取得してください。ZIP は OS・アーキテクチャ共通です。
 
 .NET Runtime 10 を用意し、配布 ZIP の `IndexCreator` フォルダを `Implem.Pleasanter`・`Implem.CodeDefiner` と同じ階層へ置きます。
 
@@ -78,6 +78,10 @@ dotnet VehicleVision.PleasanterTools.IndexCreator.dll _views /y
 ## 稼働中の環境で実行する
 
 索引はオンラインで作成し、ロック待ちは `/lock-timeout`（既定5秒）で打ち切って再試行します。業務を止めずに実行できるよう設計しています。オンライン作成に対応しない SQL Server のエディションでは停止するので、保守時間帯に `/offline` を付けて実行してください。詳しくは [利用ガイド](_documents/利用ガイド.md#稼働中の環境で実行する) を参照してください。
+
+## 実行計画を調べる
+
+SQL Server 2022 以降と Azure SQL では、`query-store` で行目標を含む負荷の高い照会を確認できます。確認方法は [Query Store 診断ガイド](_documents/QueryStore診断ガイド.md) を参照してください。
 
 ## 現在の対応範囲
 

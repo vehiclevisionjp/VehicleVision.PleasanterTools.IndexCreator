@@ -24,7 +24,9 @@ Pleasanter 本体は AI の事実確認専用の非追跡ソース。取り込�
 `develop` が開発基準、`master` はリリース用。
 作業に着手する前に、これからやること・やるべきこと（作業中に見つけたものを含む）を、先に Issue にする。会話の「残りの作業」も Issue に起こし、リポジトリをまたぐ作業は、中心のリポジトリに親の Issue を起こして各リポジトリの Issue から参照する。
 初期配置後は Issue → develop から作業ブランチ → Release ビルドと影響するテスト → push →
-Draft PR（WIP:、Closes #N）。利用者の DB を変更する機能のマージはレビューを待つ。
+Draft PR（WIP:、Closes #N）。
+社内メンバーは [develop へのセルフマージ](_documents/セルフマージ.md) に従い、CI と適用される CLA の通過後、自分の PR をマージできる。
+セルフマージの対象外では、利用者の DB を変更する機能のマージはレビューを待つ。
 並行作業は `.worktrees/` 内の `git worktree`（`.gitignore` 済み）で行う。
 
 正式な要件は `_documents/` に置く。共通規約はこのファイルが単一の参照元。

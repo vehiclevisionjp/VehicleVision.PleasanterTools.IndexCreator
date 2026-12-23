@@ -21,9 +21,9 @@ public sealed record Options(string Action, string? Path, string? SitesFile, str
         }
 
         var action = args[0] switch { "_rds" => "apply", "_views" => "views-apply", "choice-lists" => "views-choices", "_choice-lists" => "views-choices-apply", _ => args[0] };
-        if (action is not ("plan" or "apply" or "views" or "views-apply" or "views-choices" or "views-choices-apply"))
+        if (action is not ("plan" or "apply" or "views" or "views-apply" or "views-choices" or "views-choices-apply" or "query-store"))
         {
-            throw new UserError("Unknown action. Use plan, _rds, views, _views, choice-lists or _choice-lists.");
+            throw new UserError("Unknown action. Use plan, _rds, views, _views, choice-lists, _choice-lists or query-store.");
         }
 
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -49,6 +49,15 @@ public sealed record Options(string Action, string? Path, string? SitesFile, str
             }
         }
         string? V(string key) => values.GetValueOrDefault(key);
+        if (action == "query-store")
+        {
+            if (flags.Any(f => f != "c") || values.Keys.Any(k => k is not ("p" or "dbms" or "output")))
+            {
+                throw new UserError("Query Store review accepts only /p, /dbms, /output and /c.");
+            }
+
+            return new(action, V("p"), null, V("dbms"), null, 10000, 100, false, false, false, false, V("output"));
+        }
         long Number(string key, long fallback, long max)
         {
             if (V(key) == null)

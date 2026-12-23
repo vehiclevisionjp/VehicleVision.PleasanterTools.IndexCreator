@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
 # 参照ソース（_reference/Implem.Pleasanter。AGPL v3）が、このツールのビルドへ混ざらないことを検査する。
 #
-# このツールは、利用者の環境にある Pleasanter のフォルダ（`Implem.Pleasanter`、`Implem.CodeDefiner` と同じ作法）を
-# 探す機能を持ち、その名前を文字列として扱う（Options.cs・試験）。それは取り込みではないので、
-# ここでは「取り込み」だけを見る。
-#   - .csproj / .slnx / Directory.Build.props が、Implem.* や _reference を参照していないこと
+# Template の同名の検査（Template の develop の版）と同じ考え方で、見るのは「取り込み」である。
+#   - .csproj / .props / .targets / .slnx / .sln が、Implem.* や _reference を参照していないこと
 #     （ProjectReference・Compile・Reference・Include など）
 #   - ソースが Implem.* の名前空間を using / 宣言していないこと
+#   - _reference のパスを、ソースが使っていないこと
+#   - 環境変数（PLEASANTER_REFERENCE_DIR）で指定した共有取得先が、ソースへ取り込まれていないこと
+# **Template の版との違いは、`*.cs` で `Implem.*` の文字列を許す範囲だけ。**
+# Template の版は、DB のスキーマ名としての `Implem.Pleasanter` だけを許す。
+# このツールは、利用者の環境にある Pleasanter のフォルダ名（`Implem.Pleasanter`、`Implem.CodeDefiner`）を、
+# コード中の文字列として扱う（Options.cs・試験）。それは取り込みではないので、Template の版では落ちてしまう。
+# そのため独自の版を残し、`using` / `namespace` の `Implem.*` だけを失敗にして、文字列としての `Implem.*` は許す。
+# もう 1 点の違いとして、この版は `*.cs` のコメント内の `_reference` を除外せず、失敗にする（Template の新しい版はコメントを検査しない）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
