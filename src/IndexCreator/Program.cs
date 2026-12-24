@@ -40,6 +40,7 @@ public static class Program
                       /mysql-prefix <1..191>      TEXT prefix length (default: 100)
                       /include-filter-columns     Include filter controls
                       /include-site-delta         Include the shared Sites(TenantId,UpdatedTime) index
+                      /binary-size                Plan or apply only the shared Binaries(TenantId,Size) index
                       /include-period-calendars   Review interval Calendar branch candidates (plan only)
                       /include-dashboard-calendars Review common keys across saved Dashboard Calendar targets (live plan only)
                       /include-script-queries     Plan resolved script queries for review (plan only; no prune)
@@ -55,6 +56,7 @@ public static class Program
                     Default layout: IndexCreator beside Implem.CodeDefiner and Implem.Pleasanter.
                     Only IX_vvplic_<Results|Issues|Wikis>_<id>_<purpose>_<16 hex digits> indexes are managed.
                     With /include-site-delta, IX_vvplic_Sites_0_TenantId_<16 hex digits> is also managed.
+                    With /binary-size, only the exact managed Binaries index is in scope.
                     """);
                 return 0;
             }
@@ -93,15 +95,15 @@ public static class Program
                     await database.AcquireLock(cancel.Token);
                 }
 
-                sites = await database.ReadSites(cancel.Token);
-                existing = await database.ReadIndexes(cancel.Token);
+                sites = options.BinarySizeOnly ? [] : await database.ReadSites(cancel.Token);
+                existing = await database.ReadIndexes(cancel.Token, options.BinarySizeOnly);
             }
             else
             {
                 sites = Json.ReadSites(await File.ReadAllTextAsync(options.SitesFile!, cancel.Token));
             }
 
-            var analysis = RecordIdLookupPlanner.Complete(
+            var analysis = options.BinarySizeOnly ? new Analysis([BinarySizePlanner.Candidate], []) : RecordIdLookupPlanner.Complete(
                 new Planner(config.Dbms, options.MinRecords, options.IncludeFilters, options.MysqlPrefix, options.IncludePeriodCalendars).Analyze(sites),
                 sites);
             var dashboards = options.IncludeDashboardCalendars ? await database!.ReadDashboardSites(cancel.Token) : Array.Empty<Site>();
@@ -139,7 +141,14 @@ public static class Program
             existing = SiteDeltaPlanner.Scope(existing, options.IncludeSiteDelta);
             if (database != null)
             {
-                await database.ValidateColumns(analysis.Indexes, cancel.Token);
+                if (options.BinarySizeOnly)
+                {
+                    await database.ValidateBinarySizeColumns(cancel.Token);
+                }
+                else
+                {
+                    await database.ValidateColumns(analysis.Indexes, cancel.Token);
+                }
             }
 
             foreach (var d in analysis.Diagnostics.Concat(ServerScriptDiagnostics.Analyze(sites)))
@@ -189,8 +198,8 @@ public static class Program
                 RuntimeLog.Write("Apply the listed changes? Type yes: ");
                 if (Console.ReadLine() != "yes") { RuntimeLog.WriteLine("Cancelled. No changes were applied."); return 2; }
             }
-            await database!.Apply(changes, cancel.Token, sites);
-            RuntimeLog.WriteLine("Completed. Re-run plan to verify the current site configuration.");
+            await database!.Apply(changes, cancel.Token, options.BinarySizeOnly ? null : sites, options.BinarySizeOnly);
+            RuntimeLog.WriteLine("Completed. Re-run plan to verify the current index configuration.");
             return 0;
         }
         catch (UserError e) { RuntimeLog.Error("ERROR: " + e.Message); return 2; }
