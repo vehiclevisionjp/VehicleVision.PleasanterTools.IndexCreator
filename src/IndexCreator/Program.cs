@@ -10,11 +10,21 @@ public static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.GetCultureInfo("en-US");
+        if (CommonSyntax.IsCompletion(args))
+        {
+            return await CommonSyntax.RunCompletionAsync(args, Console.Out, Console.Error);
+        }
         using var cancel = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cancel.Cancel(); };
         try
         {
             RuntimeLog.Initialize();
+            args = CommonSyntax.Normalize(args);
+            if (args is ["--version"])
+            {
+                RuntimeLog.WriteLine($"index-creator {typeof(Program).Assembly.GetName().Version!.ToString(3)}");
+                return 0;
+            }
             var options = Options.Parse(args);
             if (options.Action == "help")
             {
@@ -28,6 +38,8 @@ public static class Program
                       choice-lists                Plan fixed choice master views
                       _choice-lists               Create or update choice master views
                       query-store                 Review SQL Server row-goal candidates (read-only)
+                      completion <shell>          Write a completion script (powershell, bash or zsh)
+                    Options can also be written as --name or -name, with name=value or name:value. --version shows the version.
                     Options (same style as Implem.CodeDefiner: start with /, a value follows):
                       /p <folder>                 Pleasanter application folder (not Parameters)
                       /y                          Apply without an interactive prompt
