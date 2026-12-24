@@ -97,22 +97,26 @@ public sealed partial class Database : IAsyncDisposable
 
         return parents;
     }
-    public async Task<IReadOnlyList<ExistingIndex>> ReadIndexes(CancellationToken ct, bool binarySizeOnly = false)
+    public async Task<IReadOnlyList<ExistingIndex>> ReadIndexes(CancellationToken ct, bool binarySizeOnly = false, bool sitePermissionOnly = false)
     {
-        var tables = binarySizeOnly ? "'Binaries'" : "'Results','Issues','Wikis','Items','Sites'";
+        var tables = sitePermissionOnly ? "'Sites'" : binarySizeOnly ? "'Binaries'" : "'Results','Issues','Wikis','Items','Sites'";
+        var completeCatalog = sitePermissionOnly ? "'Sites'" : "'Binaries'";
+        var managedSiteDefinition = sitePermissionOnly
+            ? $"AND (i.name<>{SqlDialect.Literal(SitePermissionPlanner.Candidate.Name)} OR (i.type=2 AND i.is_unique=0))"
+            : "";
         var sql = config.Dbms switch
         {
             Dbms.SQLServer => $"""
                 SELECT t.name, i.name, COALESCE(c.name,''), COALESCE(ic.is_descending_key,0), 0, '',
                        CASE WHEN i.is_disabled=0 AND i.is_hypothetical=0 THEN 1 ELSE 0 END,
-                       CASE WHEN i.type IN (1,2) AND i.has_filter=0 AND ic.column_id IS NOT NULL THEN 1 ELSE 0 END,
+                       CASE WHEN i.type IN (1,2) AND i.has_filter=0 AND ic.column_id IS NOT NULL {managedSiteDefinition} THEN 1 ELSE 0 END,
                        COALESCE(ic.is_included_column,0)
                 FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id
                 LEFT JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id
-                     AND (ic.key_ordinal>0 OR (t.name='Binaries' AND ic.is_included_column=1))
+                     AND (ic.key_ordinal>0 OR (t.name={completeCatalog} AND ic.is_included_column=1))
                 LEFT JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
                 WHERE SCHEMA_NAME(t.schema_id)=@schema AND t.name IN ({tables}) AND i.index_id>0
-                    AND (t.name='Binaries' OR ic.column_id IS NOT NULL)
+                    AND (t.name={completeCatalog} OR ic.column_id IS NOT NULL)
                 ORDER BY t.name, i.name, ic.key_ordinal
                 """,
             Dbms.PostgreSQL => $"""
@@ -202,7 +206,33 @@ public sealed partial class Database : IAsyncDisposable
             throw new UserError("Binary size planning requires integer Binaries.TenantId and Binaries.Size columns. No changes were applied.");
         }
     }
-    public async Task Apply(IReadOnlyList<Change> changes, CancellationToken ct, IReadOnlyList<Site>? expectedSites = null, bool binarySizeOnly = false)
+    public async Task ValidateSitePermissionColumns(CancellationToken ct)
+    {
+        if (config.Dbms != Dbms.SQLServer)
+        {
+            throw new UserError("/site-permissions requires SQL Server or Azure SQL.");
+        }
+
+        await using var cmd = Command("""
+            SELECT c.COLUMN_NAME
+            FROM INFORMATION_SCHEMA.COLUMNS c
+            JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME
+            WHERE c.TABLE_SCHEMA=@schema AND c.TABLE_NAME='Sites' AND t.TABLE_TYPE='BASE TABLE'
+                AND c.COLUMN_NAME IN ('TenantId','InheritPermission','SiteId')
+                AND c.DATA_TYPE IN ('int','bigint','smallint')
+            """);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var columns = new HashSet<string>(StringComparer.Ordinal);
+        while (await reader.ReadAsync(ct))
+        {
+            columns.Add(reader.GetString(0));
+        }
+        if (!columns.SetEquals(SitePermissionPlanner.Candidate.Keys.Select(k => k.Column)))
+        {
+            throw new UserError("Site permission planning requires integer Sites.TenantId, Sites.InheritPermission and Sites.SiteId columns. No changes were applied.");
+        }
+    }
+    public async Task Apply(IReadOnlyList<Change> changes, CancellationToken ct, IReadOnlyList<Site>? expectedSites = null, bool binarySizeOnly = false, bool sitePermissionOnly = false)
     {
         async Task CheckSiteSnapshot()
         {
@@ -223,6 +253,16 @@ public sealed partial class Database : IAsyncDisposable
         {
             await ValidateBinarySizeColumns(ct);
         }
+        if (sitePermissionOnly)
+        {
+            if (changes.Any(c => c.Kind == ChangeKind.Drop || c.Spec.Name != SitePermissionPlanner.Candidate.Name ||
+                (c.Kind != ChangeKind.Keep && c.Name != SitePermissionPlanner.Candidate.Name)))
+            {
+                throw new UserError("Site permission apply is restricted to the inheritance index.");
+            }
+
+            await ValidateSitePermissionColumns(ct);
+        }
         // PostgreSQL の CONCURRENTLY は業務の読み書きを妨げない弱いロックだけを使う。
         // 待機を打ち切ると INVALID な索引が残るため、この場合だけ上限を設けない。
         await SetLockTimeout(config.Dbms != Dbms.PostgreSQL || offline, ct);
@@ -237,10 +277,12 @@ public sealed partial class Database : IAsyncDisposable
             await Retry(() => Execute(dialect.Create(c.Spec, lockTimeout), ct), ct);
             RuntimeLog.WriteLine("Created " + c.Name);
         }
-        var refreshed = await ReadIndexes(ct, binarySizeOnly);
+        var refreshed = await ReadIndexes(ct, binarySizeOnly, sitePermissionOnly);
         foreach (var c in changes.Where(c => c.Kind is not ChangeKind.Drop))
         {
-            if (!refreshed.Any(e => e.Table == c.Spec.Table && e.Name == c.Name && e.Plain && e.Valid && e.Covers(c.Spec)))
+            if (!refreshed.Any(e => e.Table == c.Spec.Table && e.Name == c.Name && e.Plain && e.Valid && e.Covers(c.Spec) &&
+                (!sitePermissionOnly || e.Name != SitePermissionPlanner.Candidate.Name ||
+                    e.Spec.Signature == c.Spec.Signature && e.IncludedColumns.Count == 0)))
             {
                 throw new UserError("Index verification failed. Obsolete indexes were not removed.");
             }

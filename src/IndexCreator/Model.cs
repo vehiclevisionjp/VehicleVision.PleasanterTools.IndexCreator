@@ -14,13 +14,14 @@ public sealed record Key(string Column, bool Desc = false, int Prefix = 0, bool 
 public sealed record IndexSpec(string Table, IReadOnlyList<Key> Keys, long SiteId = 1)
 {
     public const string Prefix = "IX_vvplic_";
+    internal string? ManagementPurpose { get; init; }
     public string Signature => Table + "|" + string.Join("|", Keys.Select(k => k.Signature));
     public string Name
     {
         get
         {
             var prefix = Prefix + Table + "_" + SiteId.ToString(System.Globalization.CultureInfo.InvariantCulture) + "_";
-            var purpose = Keys.FirstOrDefault(k => k.Column != "SiteId")?.Column ?? "SiteId";
+            var purpose = ManagementPurpose ?? Keys.FirstOrDefault(k => k.Column != "SiteId")?.Column ?? "SiteId";
             var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Signature)))[..16];
             return prefix + purpose[..Math.Min(purpose.Length, 63 - prefix.Length - 17)] + "_" + hash;
         }
@@ -30,7 +31,7 @@ public sealed record IndexSpec(string Table, IReadOnlyList<Key> Keys, long SiteI
         (table switch
         {
             "Binaries" => name == BinarySizePlanner.Candidate.Name,
-            "Sites" => Regex.IsMatch(name, "^" + Prefix + "Sites_0_TenantId_[0-9a-f]{16}$", RegexOptions.CultureInvariant),
+            "Sites" => name == SitePermissionPlanner.Candidate.Name || Regex.IsMatch(name, "^" + Prefix + "Sites_0_TenantId_[0-9a-f]{16}$", RegexOptions.CultureInvariant),
             "Results" or "Issues" or "Wikis" => Regex.IsMatch(name, "^" + Prefix + Regex.Escape(table) + "_[1-9][0-9]{0,18}_[A-Za-z0-9]+_[0-9a-f]{16}$", RegexOptions.CultureInvariant),
             _ => false
         });
@@ -60,7 +61,7 @@ public static class Reconciler
             if (same != null)
             {
                 if (!same.Plain || same.Spec.Signature != spec.Signature ||
-                    (spec.Table == "Binaries" && same.IncludedColumns.Count != 0))
+                    ((spec.Table == "Binaries" || spec.Name == SitePermissionPlanner.Candidate.Name) && same.IncludedColumns.Count != 0))
                 {
                     throw new UserError("A managed index name has a conflicting definition. No changes were applied.");
                 }
