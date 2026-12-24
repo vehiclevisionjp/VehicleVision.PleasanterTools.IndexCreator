@@ -13,7 +13,7 @@
 
 .NET 10、デュアルライセンス（AGPL-3.0-or-later ＋ 商用。[LICENSING.md](LICENSING.md)）。
 Pleasanter 本体は AI の事実確認専用の非追跡ソース。取り込むと商用側を提供できなくなる。
-依存 OSS は寛容ライセンス（MIT / BSD 系 / Apache-2.0）に限定する（例外は SNI.runtime のみ。LICENSING.md）。
+依存 OSS は寛容ライセンス（MIT / BSD 系 / Apache-2.0）に限定する（例外は SNI.runtime と、当社の共通部品 Core（`VehicleVision.PleasanterTools.Core.*`。当社のツールが組み込む場合は呼び出し元と一体として扱う）だけ。LICENSING.md）。
 必要時に `bash scripts/sync-reference.sh` で上流 `main` の先頭を取得してから読む。
 既定先は `_reference/Implem.Pleasanter`。
 `PLEASANTER_REFERENCE_DIR` を指定した場合は、その取得先を直接読む（リンクは作らない）。
