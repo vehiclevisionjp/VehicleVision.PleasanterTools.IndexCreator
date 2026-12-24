@@ -27,13 +27,22 @@ public sealed record IndexSpec(string Table, IReadOnlyList<Key> Keys, long SiteI
     }
     public bool Covers(IndexSpec other) => Table == other.Table && Keys.Count >= other.Keys.Count && Keys.Take(other.Keys.Count).SequenceEqual(other.Keys);
     public static bool IsManaged(string table, string name) => name.Length <= 63 &&
-        (table == "Sites" ? Regex.IsMatch(name, "^" + Prefix + "Sites_0_TenantId_[0-9a-f]{16}$", RegexOptions.CultureInvariant)
-        : table is "Results" or "Issues" or "Wikis" && Regex.IsMatch(name, "^" + Prefix + Regex.Escape(table) + "_[1-9][0-9]{0,18}_[A-Za-z0-9]+_[0-9a-f]{16}$", RegexOptions.CultureInvariant));
+        (table switch
+        {
+            "Binaries" => name == BinarySizePlanner.Candidate.Name,
+            "Sites" => Regex.IsMatch(name, "^" + Prefix + "Sites_0_TenantId_[0-9a-f]{16}$", RegexOptions.CultureInvariant),
+            "Results" or "Issues" or "Wikis" => Regex.IsMatch(name, "^" + Prefix + Regex.Escape(table) + "_[1-9][0-9]{0,18}_[A-Za-z0-9]+_[0-9a-f]{16}$", RegexOptions.CultureInvariant),
+            _ => false
+        });
 }
 public sealed record ExistingIndex(string Table, string Name, IReadOnlyList<Key> Keys, bool Valid = true, bool Plain = true)
 {
     public IndexSpec Spec => new(Table, Keys);
+    public IReadOnlyList<string> IncludedColumns { get; init; } = [];
     public bool Managed => IndexSpec.IsManaged(Table, Name);
+    public bool Covers(IndexSpec desired) => desired.Table == "Binaries"
+        ? BinarySizePlanner.Covers(this, desired)
+        : Spec.Covers(desired);
 }
 public sealed record Diagnostic(long SiteId, string Message);
 public sealed record Analysis(IReadOnlyList<IndexSpec> Indexes, IReadOnlyList<Diagnostic> Diagnostics);
@@ -50,7 +59,8 @@ public static class Reconciler
             var same = existing.FirstOrDefault(e => e.Table == spec.Table && e.Name == spec.Name);
             if (same != null)
             {
-                if (!same.Plain || same.Spec.Signature != spec.Signature)
+                if (!same.Plain || same.Spec.Signature != spec.Signature ||
+                    (spec.Table == "Binaries" && same.IncludedColumns.Count != 0))
                 {
                     throw new UserError("A managed index name has a conflicting definition. No changes were applied.");
                 }
@@ -60,7 +70,7 @@ public static class Reconciler
                 continue;
             }
             // prune しない場合は既存の管理索引も代替にできる。prune 時は削除される古い索引に依存しない。
-            var cover = existing.FirstOrDefault(e => (!e.Managed || !prune && !force) && e.Plain && e.Valid && e.Spec.Covers(spec));
+            var cover = existing.FirstOrDefault(e => (!e.Managed || !prune && !force) && e.Plain && e.Valid && e.Covers(spec));
             changes.Add(new(cover == null ? ChangeKind.Create : ChangeKind.Keep, spec, cover?.Name ?? spec.Name));
         }
         if (prune)
