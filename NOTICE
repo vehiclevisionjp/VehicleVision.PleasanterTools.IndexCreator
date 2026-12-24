@@ -23,3 +23,8 @@ not MIT. Its unmodified Windows native libraries retain those separate terms.
 The redistribution conditions are reflected in LICENSING.md (exception section) and
 LICENSE-COMMERCIAL.md (conditions for recipients).
 Pleasanter reference source (_reference/, fetched on demand and untracked): AGPL v3, not included in distribution.
+
+Own common components (included in the distribution; see the "Core" section of LICENSING.md):
+VehicleVision.PleasanterTools.Core.Cli 0.9.0 / AGPL-3.0-or-later OR commercial (own; CLI option syntax and shell completion)
+VehicleVision.PleasanterTools.Core.Contracts 0.9.0 / AGPL-3.0-or-later OR commercial (own; transitive dependency of Core.Cli)
+https://github.com/vehiclevisionjp/VehicleVision.PleasanterTools.Core

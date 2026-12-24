@@ -49,6 +49,23 @@ dotnet VehicleVision.PleasanterTools.IndexCreator.dll _rds
 dotnet VehicleVision.PleasanterTools.IndexCreator.dll _rds /p "C:\web\pleasanter\Implem.Pleasanter" /y
 ```
 
+### 引数の書式とシェル補完
+
+オプションはこれまでの `/名前 値` のほか `--名前`・`-名前` でも指定でき、値は `名前 値`・`名前=値`・`名前:値` のいずれでも渡せます。版は `--version` で確認できます。適用の操作（`_rds` など）は補完の候補に出ません。
+大文字小文字は区別しません（値は区別する場合があります）。`-?`・`/?` でもヘルプを表示します。
+これまでの書式は、そのまま使えます。
+
+シェル補完のスクリプトは `completion` で出力します。
+
+```sh
+# bash（zsh は zsh、PowerShell は powershell を指定）
+source <(index-creator completion bash)
+```
+
+```powershell
+index-creator completion powershell | Out-String | Invoke-Expression
+```
+
 ## サイト構成を変えたら
 
 再実行で不足分を補います。不要な管理索引も整理する場合は、計画を確認してから `/prune` を付けます。

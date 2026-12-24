@@ -20,6 +20,21 @@ void Reject(Action action, string name)
     throw new Exception("FAIL: " + name);
 }
 Site SiteWith(string settings, long count = 20000, string table = "Results") => new(1, table, Json.Parse(settings), count);
+string Normalized(params string[] input) => string.Join(' ', CommonSyntax.Normalize(input));
+Check(Normalized("plan", "--dbms:SQLServer", "-sites=s.json") == "plan /sites s.json /dbms SQLServer", "Common option syntax is rewritten to the existing syntax");
+Check(Normalized("_rds", "--yes", "-P", "/opt/pleasanter") == "_rds /y /p /opt/pleasanter", "Apply actions keep their names and short options");
+Check(Normalized("PLAN", "-C") == "plan /c", "Common syntax ignores case");
+Check(Normalized("plan", "/y") == "plan /y", "Existing syntax is passed through");
+Check(Normalized("plan", "--opt-c") == "plan --opt-c" && Normalized("x-apply-rds", "-y") == "x-apply-rds -y", "Internal placeholder names are not accepted");
+Check(Normalized("plan", "--bogus") == "plan --bogus", "Unknown options keep the existing error");
+Check(Normalized("plan", "-?") == "help" && Normalized("--help") == "help" && Normalized("--version") == "--version", "Common help and version forms");
+using (var completionOut = new StringWriter())
+using (var completionError = new StringWriter())
+{
+    var code = await CommonSyntax.RunCompletionAsync(["completion", "bash"], completionOut, completionError);
+    Check(code == 0 && completionOut.ToString().Contains("include-site-delta", StringComparison.Ordinal)
+        && !completionOut.ToString().Contains("opt-c", StringComparison.Ordinal), "Completion script lists options without placeholders");
+}
 var review = Options.Parse(["query-store", "/p", "/opt/pleasanter", "/output", "/tmp/review.sql", "/c"]);
 Check(review.Action == "query-store" && review.Path == "/opt/pleasanter" && review.Output == "/tmp/review.sql" && !review.QueryStoreCpu, "Query Store remains a live read-only action");
 Check(Options.Parse(["query-store", "/cpu", "/c"]).QueryStoreCpu, "CPU ranking is explicit and permits the read-only alias");
