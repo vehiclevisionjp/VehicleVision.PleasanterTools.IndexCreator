@@ -41,6 +41,7 @@ public static class Program
                       /include-filter-columns     Include filter controls
                       /include-site-delta         Include the shared Sites(TenantId,UpdatedTime) index
                       /binary-size                Plan or apply only the shared Binaries(TenantId,Size) index
+                      /cpu                        Query Store: rank SELECT queries by total CPU time
                       /include-period-calendars   Review interval Calendar branch candidates (plan only)
                       /include-dashboard-calendars Review common keys across saved Dashboard Calendar targets (live plan only)
                       /include-script-queries     Plan resolved script queries for review (plan only; no prune)
@@ -218,6 +219,27 @@ public static class Program
 
         await using var database = new Database(config);
         await database.Open(ct);
+        if (options.QueryStoreCpu)
+        {
+            var (cpuState, cpuCandidates) = await database.ReadQueryStoreCpu(ct);
+            RuntimeLog.WriteLine($"Query Store: {cpuState}. Top CPU SELECT queries: {cpuCandidates.Count}.");
+            var summaries = cpuCandidates.Select(c => c.Describe()).ToArray();
+            foreach (var summary in summaries)
+            {
+                RuntimeLog.WriteLine(summary);
+            }
+
+            if (options.Output is not null)
+            {
+                await File.WriteAllLinesAsync(options.Output,
+                    new[] { "-- Query Store CPU review. Compare representative results, order, CPU and logical reads before tuning." }
+                        .Concat(summaries.Select(summary => "-- " + summary)), ct);
+                RuntimeLog.WriteLine("Query Store CPU review exported.");
+            }
+
+            return 0;
+        }
+
         var (state, candidates) = await database.ReadQueryStore(ct);
         RuntimeLog.WriteLine($"Query Store: {state}. Row-goal review candidates: {candidates.Count}.");
         RuntimeLog.WriteLine("Use representative parameters to verify results, reads and CPU before applying any hint.");
