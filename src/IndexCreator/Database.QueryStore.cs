@@ -41,7 +41,7 @@ public sealed record QueryStoreCandidate(long QueryId, ulong QueryHash, long Pla
 
 public sealed partial class Database
 {
-    public async Task<(string State, IReadOnlyList<QueryStoreCandidate> Candidates)> ReadQueryStore(CancellationToken ct)
+    private async Task<string> ReadQueryStoreState(CancellationToken ct)
     {
         if (config.Dbms != Dbms.SQLServer)
         {
@@ -64,6 +64,12 @@ public sealed partial class Database
             throw new UserError("Query Store is not available for review. Check its current state.");
         }
 
+        return mode;
+    }
+
+    public async Task<(string State, IReadOnlyList<QueryStoreCandidate> Candidates)> ReadQueryStore(CancellationToken ct)
+    {
+        var mode = await ReadQueryStoreState(ct);
         // 同じ計画・区間のメモリと永続化済みの統計を、実行回数で重み付けして集計する。
         await using var command = Command("""
             WITH Runtime AS (

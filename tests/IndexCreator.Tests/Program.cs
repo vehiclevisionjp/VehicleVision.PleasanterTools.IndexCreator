@@ -21,7 +21,13 @@ void Reject(Action action, string name)
 }
 Site SiteWith(string settings, long count = 20000, string table = "Results") => new(1, table, Json.Parse(settings), count);
 var review = Options.Parse(["query-store", "/p", "/opt/pleasanter", "/output", "/tmp/review.sql", "/c"]);
-Check(review.Action == "query-store" && review.Path == "/opt/pleasanter" && review.Output == "/tmp/review.sql", "Query Store remains a live read-only action");
+Check(review.Action == "query-store" && review.Path == "/opt/pleasanter" && review.Output == "/tmp/review.sql" && !review.QueryStoreCpu, "Query Store remains a live read-only action");
+Check(Options.Parse(["query-store", "/cpu", "/c"]).QueryStoreCpu, "CPU ranking is explicit and permits the read-only alias");
+Reject(() => Options.Parse(["_rds", "/cpu"]), "CPU ranking cannot run in apply mode");
+Reject(() => Options.Parse(["query-store", "/cpu", "/y"]), "CPU ranking rejects write flags");
+var cpuCandidate = new QueryStoreCpuCandidate(31, 0x0102030405060708, 17, 9, 3000, 15.25, false, true);
+Check(cpuCandidate.Describe().Contains("executions 9  total pages 3000  total CPU ms 15.25  row goal False  optimization timeout True", StringComparison.Ordinal),
+    "CPU diagnostics show combined runtime and representative plan characteristics");
 foreach (var unsupported in new[] { "/sites", "/prune", "/y", "/f" })
 {
     var optionArgs = unsupported == "/sites" ? new[] { "query-store", unsupported, "sites.json" } : new[] { "query-store", unsupported };
