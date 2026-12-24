@@ -16,3 +16,9 @@ index-creator query-store /p "C:\web\pleasanter\Implem.Pleasanter" /output revie
 `query-store` の実行は診断だけを行います。索引の `plan`、`_rds`、`/prune` とは独立しています。
 
 参照日 2026-12-23。対象統計の単位と集計区間を [Query Store の実行統計](https://learn.microsoft.com/sql/relational-databases/system-catalog-views/sys-query-store-runtime-stats-transact-sql) で確認しました。
+
+## 総CPU時間で探す
+
+`query-store /cpu` は、正常終了が3回以上のクエリを総CPU時間順に調べます。直近24時間に開始した区間を対象に、計画ごとの実行回数、論理読み取り、CPU時間をクエリ単位で合算します。CPU上位128件の代表計画を確認し、SELECTを最大20件表示します。既存ヒントまたは強制プランのあるクエリは候補から外します。
+
+表示されるプランIDは、そのクエリで最もCPU時間を使った計画です。行目標と最適化探索の打ち切りは、その代表計画に記録された特徴です。出力にSQL本文、パラメーター、ヒント適用文は含まれません。`/output` を指定すると集計をコメントとして出力します。通常の `query-store` の行目標診断は従来どおりです。

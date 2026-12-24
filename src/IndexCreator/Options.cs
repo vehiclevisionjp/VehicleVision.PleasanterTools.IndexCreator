@@ -5,13 +5,14 @@ namespace VehicleVision.PleasanterTools.IndexCreator;
 
 public sealed record Options(string Action, string? Path, string? SitesFile, string? DbmsName, string? Schema, long MinRecords, int MysqlPrefix, bool IncludeFilters, bool Offline, bool Prune, bool Yes, string? Output, bool Force = false, int LockTimeout = 5, SiteExclusion? Exclusion = null, string ColumnNames = "label", bool IncludeScriptQueries = false, string? ExtensionPath = null, bool ExtensionsTable = false)
 {
+    public bool QueryStoreCpu { get; init; }
     public bool BinarySizeOnly { get; init; }
     public bool IncludeSiteDelta { get; init; }
     public bool IncludePeriodCalendars { get; init; }
     public bool IncludeDashboardCalendars { get; init; }
     // CodeDefiner の引数と同じ書式。最初の引数が操作で、オプションは / で始まる。
     // 値のあるオプションは次の引数を値にする。パスを取るもの（p / sites / output）は / で始まる値も消費する（Linux の絶対パス）。
-    private static readonly string[] FlagOptions = ["y", "f", "c", "prune", "offline", "include-filter-columns", "include-script-queries", "extensions-table", "include-site-delta", "binary-size", "include-period-calendars", "include-dashboard-calendars"];
+    private static readonly string[] FlagOptions = ["y", "f", "c", "cpu", "prune", "offline", "include-filter-columns", "include-script-queries", "extensions-table", "include-site-delta", "binary-size", "include-period-calendars", "include-dashboard-calendars"];
     private static readonly string[] PathOptions = ["p", "sites", "output", "extension-path"];
     private static readonly string[] ValueOptions = [.. PathOptions, "dbms", "schema", "min-records", "mysql-prefix", "lock-timeout", "exclude-tree", "exclude-site", "names"];
     public static Options Parse(string[] args)
@@ -52,13 +53,18 @@ public sealed record Options(string Action, string? Path, string? SitesFile, str
         string? V(string key) => values.GetValueOrDefault(key);
         if (action == "query-store")
         {
-            if (flags.Any(f => f != "c") || values.Keys.Any(k => k is not ("p" or "dbms" or "output")))
+            if (flags.Any(f => f is not ("c" or "cpu")) || values.Keys.Any(k => k is not ("p" or "dbms" or "output")))
             {
-                throw new UserError("Query Store review accepts only /p, /dbms, /output and /c.");
+                throw new UserError("Query Store review accepts only /p, /dbms, /output, /c and /cpu.");
             }
 
-            return new(action, V("p"), null, V("dbms"), null, 10000, 100, false, false, false, false, V("output"));
+            return new(action, V("p"), null, V("dbms"), null, 10000, 100, false, false, false, false, V("output")) { QueryStoreCpu = flags.Contains("cpu") };
         }
+        if (flags.Contains("cpu"))
+        {
+            throw new UserError("/cpu requires query-store.");
+        }
+
         long Number(string key, long fallback, long max)
         {
             if (V(key) == null)
