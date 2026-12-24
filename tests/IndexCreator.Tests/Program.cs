@@ -51,6 +51,22 @@ var existingDelta = new ExistingIndex("Sites", deltaSpec.Name, deltaSpec.Keys);
 Check(Reconciler.Plan([], SiteDeltaPlanner.Scope([existingDelta], false), true).Count == 0, "Default prune never drops shared Sites index");
 Check(Reconciler.Plan([deltaSpec], [new("Sites", "custom_delta", deltaSpec.Keys)], true).Single().Kind == ChangeKind.Keep, "Custom delta covering index is reused");
 Reject(() => Reconciler.Plan([deltaSpec], [existingDelta with { Keys = [new("UpdatedTime"), new("TenantId")] }], false), "Delta name conflicts fail closed");
+var binarySize = new IndexSpec("Binaries", [new("TenantId"), new("Size")], 0);
+Check(Options.Parse(["_rds", "/binary-size", "/c"]).BinarySizeOnly &&
+    !Options.Parse(["plan"]).BinarySizeOnly, "Binary size is a dedicated opt-in index mode");
+foreach (var options in new[] { new[] { "/prune" }, new[] { "/include-site-delta" }, new[] { "/sites", "fixture.json" } })
+{
+    Reject(() => Options.Parse(["plan", "/binary-size", .. options]), "Binary size rejects site or prune options");
+}
+Reject(() => Options.Parse(["views", "/binary-size"]), "Binary size is not a view option");
+Check(IndexSpec.IsManaged("Binaries", binarySize.Name) &&
+    !IndexSpec.IsManaged("Binaries", "IX_vvplic_Binaries_0_TenantId_0000000000000000"), "Only the exact binary index name is owned");
+var coveringBinary = new ExistingIndex("Binaries", "custom_binary_size", [new("TenantId", Desc: true)]) { IncludedColumns = ["Size"] };
+Check(Reconciler.Plan([binarySize], [coveringBinary], false, true).Single().Kind == ChangeKind.Keep,
+    "A valid covering custom index is kept even with force");
+Check(Reconciler.Plan([binarySize], [coveringBinary with { Plain = false }, new("Binaries", "tenant_only", [new("TenantId")])], false).Single().Kind == ChangeKind.Create,
+    "A filtered or uncovered binary index is not reused");
+Reject(() => Reconciler.Plan([binarySize], [coveringBinary with { Name = binarySize.Name }], false), "Binary name conflicts fail closed");
 Analysis Plan(Dbms db, string settings) => new Planner(db).Analyze([SiteWith(settings)]);
 IReadOnlyList<Diagnostic> ScriptNotes(string body, bool disabled = false) => ServerScriptDiagnostics.Analyze([SiteWith(System.Text.Json.JsonSerializer.Serialize(new { ServerScripts = new[] { new { Body = body, Disabled = disabled } } }))]);
 Check(ScriptNotes("// items.Get(1)\nconst text='view.Filters.ClassA=1';").Count == 0, "Script comments and strings are not calls");
@@ -466,6 +482,53 @@ if (args.Contains("--integration"))
         await database.Execute($"CREATE INDEX {d.Quote("standard_" + table)} ON {d.Table(table)} ({d.Quote(table[..^1] + "Id")})");
     }
     await database.AcquireLock(default);
+    await database.Execute($"CREATE TABLE {d.Table("Binaries")} ({d.Quote("BinaryId")} bigint PRIMARY KEY, {d.Quote("TenantId")} int NOT NULL, {d.Quote("Size")} bigint NULL)");
+    await database.Execute($"INSERT INTO {d.Table("Binaries")} VALUES (1,1,200),(2,1,200),(3,1,NULL),(4,2,1000),(5,3,NULL)");
+    await database.ValidateBinarySizeColumns(default);
+    var binaryAggregate = $"SELECT {d.Quote("TenantId")}, SUM({d.Quote("Size")}) FROM {d.Table("Binaries")} GROUP BY {d.Quote("TenantId")} ORDER BY {d.Quote("TenantId")}";
+    async Task<string> ReadBinaryAggregate()
+    {
+        await using System.Data.Common.DbConnection aggregateConnection = dbms switch
+        {
+            Dbms.SQLServer => new Microsoft.Data.SqlClient.SqlConnection(cs),
+            Dbms.PostgreSQL => new Npgsql.NpgsqlConnection(cs),
+            _ => new MySqlConnector.MySqlConnection(cs)
+        };
+        await aggregateConnection.OpenAsync();
+        await using var command = aggregateConnection.CreateCommand();
+        command.CommandText = binaryAggregate;
+        await using var rows = await command.ExecuteReaderAsync();
+        var values = new List<string>();
+        while (await rows.ReadAsync())
+        {
+            values.Add($"{rows.GetValue(0)}:{(rows.IsDBNull(1) ? "NULL" : rows.GetValue(1))}");
+        }
+        return string.Join(",", values);
+    }
+    var binaryBefore = await ReadBinaryAggregate();
+    var binaryChanges = Reconciler.Plan([binarySize], await database.ReadIndexes(default, binarySizeOnly: true), false);
+    Check(binaryChanges.Single().Kind == ChangeKind.Create, "Missing covering index is planned on " + dbms);
+    await database.Apply(binaryChanges, default, binarySizeOnly: true);
+    var binaryIndexes = await database.ReadIndexes(default, binarySizeOnly: true);
+    Check(Reconciler.Plan([binarySize], binaryIndexes, false).Single().Kind == ChangeKind.Keep && binaryIndexes.All(i => i.Table == "Binaries"), "Binary index roundtrip is isolated on " + dbms);
+    Check((await database.ReadIndexes(default)).All(i => i.Table != "Binaries"), "Normal inventory excludes Binaries on " + dbms);
+    Check(binaryBefore == "1:400,2:1000,3:NULL" && await ReadBinaryAggregate() == binaryBefore, "Tenant sums, duplicate values and NULL match after creation on " + dbms);
+    await database.Execute(d.Drop("Binaries", binarySize.Name));
+    var customKey = dbms == Dbms.MySQL ? $"{d.Quote("TenantId")}, {d.Quote("Size")}" : d.Quote("TenantId");
+    var customInclude = dbms == Dbms.MySQL ? "" : $" INCLUDE ({d.Quote("Size")})";
+    await database.Execute($"CREATE INDEX {d.Quote("custom_binary_size")} ON {d.Table("Binaries")} ({customKey}){customInclude}");
+    var reuse = Reconciler.Plan([binarySize], await database.ReadIndexes(default, binarySizeOnly: true), false, true);
+    Check(reuse.Single().Kind == ChangeKind.Keep && reuse[0].Name == "custom_binary_size", "Compatible external binary index is reused on " + dbms);
+    await database.Execute($"DROP TABLE {d.Table("Binaries")}");
+    try
+    {
+        await database.ValidateBinarySizeColumns(default);
+        Check(false, "Missing binary table must stop");
+    }
+    catch (UserError)
+    {
+        Check(true, "Missing binary table stops on " + dbms);
+    }
     try
     {
         await database.ValidateColumns([SiteDeltaPlanner.Candidate], default);

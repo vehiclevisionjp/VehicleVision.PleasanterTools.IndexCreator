@@ -97,43 +97,50 @@ public sealed partial class Database : IAsyncDisposable
 
         return parents;
     }
-    public async Task<IReadOnlyList<ExistingIndex>> ReadIndexes(CancellationToken ct)
+    public async Task<IReadOnlyList<ExistingIndex>> ReadIndexes(CancellationToken ct, bool binarySizeOnly = false)
     {
+        var tables = binarySizeOnly ? "'Binaries'" : "'Results','Issues','Wikis','Items','Sites'";
         var sql = config.Dbms switch
         {
-            Dbms.SQLServer => """
-                SELECT t.name, i.name, c.name, ic.is_descending_key, 0, '',
+            Dbms.SQLServer => $"""
+                SELECT t.name, i.name, COALESCE(c.name,''), COALESCE(ic.is_descending_key,0), 0, '',
                        CASE WHEN i.is_disabled=0 AND i.is_hypothetical=0 THEN 1 ELSE 0 END,
-                       CASE WHEN i.type IN (1,2) AND i.has_filter=0 THEN 1 ELSE 0 END
+                       CASE WHEN i.type IN (1,2) AND i.has_filter=0 AND ic.column_id IS NOT NULL THEN 1 ELSE 0 END,
+                       COALESCE(ic.is_included_column,0)
                 FROM sys.indexes i JOIN sys.tables t ON t.object_id=i.object_id
-                JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id AND ic.key_ordinal>0
-                JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
-                WHERE SCHEMA_NAME(t.schema_id)=@schema AND t.name IN ('Results','Issues','Wikis','Items','Sites')
+                LEFT JOIN sys.index_columns ic ON ic.object_id=i.object_id AND ic.index_id=i.index_id
+                     AND (ic.key_ordinal>0 OR (t.name='Binaries' AND ic.is_included_column=1))
+                LEFT JOIN sys.columns c ON c.object_id=ic.object_id AND c.column_id=ic.column_id
+                WHERE SCHEMA_NAME(t.schema_id)=@schema AND t.name IN ({tables}) AND i.index_id>0
+                    AND (t.name='Binaries' OR ic.column_id IS NOT NULL)
                 ORDER BY t.name, i.name, ic.key_ordinal
                 """,
-            Dbms.PostgreSQL => """
-                SELECT t.relname, i.relname, COALESCE(a.attname,''), (x.indoption[k.ord-1] & 1)=1, 0,
-                       op.opcname, x.indisvalid AND x.indisready,
-                       x.indpred IS NULL AND am.amname='btree' AND x.indexprs IS NULL AND op.opcname IN ('int8_ops','int4_ops','int2_ops','numeric_ops','timestamp_ops','timestamptz_ops','bool_ops','text_ops','varchar_ops','varchar_pattern_ops') AND x.indcollation[k.ord-1]=a.attcollation
+            Dbms.PostgreSQL => $"""
+                SELECT t.relname, i.relname, COALESCE(a.attname,''), COALESCE((x.indoption[k.ord-1] & 1)=1,FALSE), 0,
+                       COALESCE(op.opcname,''), x.indisvalid AND x.indisready,
+                       x.indpred IS NULL AND am.amname='btree' AND x.indexprs IS NULL AND
+                           (k.ord>x.indnkeyatts OR (op.opcname IN ('int8_ops','int4_ops','int2_ops','numeric_ops','timestamp_ops','timestamptz_ops','bool_ops','text_ops','varchar_ops','varchar_pattern_ops') AND x.indcollation[k.ord-1]=a.attcollation)),
+                       k.ord>x.indnkeyatts
                 FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid
                 JOIN pg_class t ON t.oid=x.indrelid JOIN pg_namespace n ON n.oid=t.relnamespace
                 JOIN pg_am am ON am.oid=i.relam
                 CROSS JOIN LATERAL unnest(x.indkey::int2[]) WITH ORDINALITY k(attnum,ord)
                 LEFT JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.attnum
-                JOIN pg_opclass op ON op.oid=x.indclass[k.ord-1]
-                WHERE n.nspname=@schema AND t.relname IN ('Results','Issues','Wikis','Items','Sites') AND k.ord<=x.indnkeyatts
+                LEFT JOIN pg_opclass op ON op.oid=x.indclass[k.ord-1]
+                WHERE n.nspname=@schema AND t.relname IN ({tables})
+                    AND (t.relname='Binaries' OR (k.ord<=x.indnkeyatts AND op.oid IS NOT NULL))
                 ORDER BY t.relname, i.relname, k.ord
                 """,
-            _ => """
-                SELECT TABLE_NAME, INDEX_NAME, COALESCE(COLUMN_NAME,''), COALESCE(COLLATION='D',FALSE), COALESCE(SUB_PART,0), '', IS_VISIBLE='YES', INDEX_TYPE='BTREE' AND COLUMN_NAME IS NOT NULL
+            _ => $"""
+                SELECT TABLE_NAME, INDEX_NAME, COALESCE(COLUMN_NAME,''), COALESCE(COLLATION='D',FALSE), COALESCE(SUB_PART,0), '', IS_VISIBLE='YES', INDEX_TYPE='BTREE' AND COLUMN_NAME IS NOT NULL, FALSE
                 FROM information_schema.STATISTICS
-                WHERE TABLE_SCHEMA=@schema AND TABLE_NAME IN ('Results','Issues','Wikis','Items','Sites')
+                WHERE TABLE_SCHEMA=@schema AND TABLE_NAME IN ({tables})
                 ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX
                 """
         };
         await using var cmd = Command(sql);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
-        var entries = new Dictionary<(string Table, string Name), (List<Key> Keys, bool Valid, bool Plain)>();
+        var entries = new Dictionary<(string Table, string Name), (List<Key> Keys, List<string> Included, bool Valid, bool Plain)>();
         while (await reader.ReadAsync(ct))
         {
             var id = (reader.GetString(0), reader.GetString(1));
@@ -142,13 +149,20 @@ public sealed partial class Database : IAsyncDisposable
             var plain = !reader.IsDBNull(7) && Convert.ToBoolean(reader.GetValue(7));
             if (!entries.TryGetValue(id, out var entry))
             {
-                entry = ([], true, true);
+                entry = ([], [], true, true);
             }
 
-            entry.Keys.Add(key);
-            entries[id] = (entry.Keys, entry.Valid && valid, entry.Plain && plain);
+            if (Convert.ToBoolean(reader.GetValue(8)))
+            {
+                entry.Included.Add(key.Column);
+            }
+            else
+            {
+                entry.Keys.Add(key);
+            }
+            entries[id] = (entry.Keys, entry.Included, entry.Valid && valid, entry.Plain && plain);
         }
-        return entries.Select(e => new ExistingIndex(e.Key.Table, e.Key.Name, e.Value.Keys, e.Value.Valid, e.Value.Plain)).ToArray();
+        return entries.Select(e => new ExistingIndex(e.Key.Table, e.Key.Name, e.Value.Keys, e.Value.Valid, e.Value.Plain) { IncludedColumns = e.Value.Included }).ToArray();
     }
     public async Task ValidateColumns(IReadOnlyList<IndexSpec> specs, CancellationToken ct)
     {
@@ -165,7 +179,30 @@ public sealed partial class Database : IAsyncDisposable
             throw new UserError("A required column does not exist in the target schema. No changes were applied.");
         }
     }
-    public async Task Apply(IReadOnlyList<Change> changes, CancellationToken ct, IReadOnlyList<Site>? expectedSites = null)
+    public async Task ValidateBinarySizeColumns(CancellationToken ct)
+    {
+        await using var cmd = Command("""
+            SELECT c.COLUMN_NAME, c.DATA_TYPE
+            FROM INFORMATION_SCHEMA.COLUMNS c
+            JOIN INFORMATION_SCHEMA.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME
+            WHERE c.TABLE_SCHEMA=@schema AND c.TABLE_NAME='Binaries' AND t.TABLE_TYPE='BASE TABLE'
+                AND c.COLUMN_NAME IN ('TenantId','Size')
+            """);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        var numericColumns = new HashSet<string>(StringComparer.Ordinal);
+        while (await reader.ReadAsync(ct))
+        {
+            if (reader.GetString(1).ToLowerInvariant() is "int" or "integer" or "bigint" or "smallint")
+            {
+                numericColumns.Add(reader.GetString(0));
+            }
+        }
+        if (!numericColumns.SetEquals(["TenantId", "Size"]))
+        {
+            throw new UserError("Binary size planning requires integer Binaries.TenantId and Binaries.Size columns. No changes were applied.");
+        }
+    }
+    public async Task Apply(IReadOnlyList<Change> changes, CancellationToken ct, IReadOnlyList<Site>? expectedSites = null, bool binarySizeOnly = false)
     {
         async Task CheckSiteSnapshot()
         {
@@ -182,6 +219,10 @@ public sealed partial class Database : IAsyncDisposable
             }
         }
         await CheckSiteSnapshot();
+        if (binarySizeOnly)
+        {
+            await ValidateBinarySizeColumns(ct);
+        }
         // PostgreSQL の CONCURRENTLY は業務の読み書きを妨げない弱いロックだけを使う。
         // 待機を打ち切ると INVALID な索引が残るため、この場合だけ上限を設けない。
         await SetLockTimeout(config.Dbms != Dbms.PostgreSQL || offline, ct);
@@ -196,10 +237,10 @@ public sealed partial class Database : IAsyncDisposable
             await Retry(() => Execute(dialect.Create(c.Spec, lockTimeout), ct), ct);
             RuntimeLog.WriteLine("Created " + c.Name);
         }
-        var refreshed = await ReadIndexes(ct);
+        var refreshed = await ReadIndexes(ct, binarySizeOnly);
         foreach (var c in changes.Where(c => c.Kind is not ChangeKind.Drop))
         {
-            if (!refreshed.Any(e => e.Table == c.Spec.Table && e.Name == c.Name && e.Plain && e.Valid && e.Spec.Covers(c.Spec)))
+            if (!refreshed.Any(e => e.Table == c.Spec.Table && e.Name == c.Name && e.Plain && e.Valid && e.Covers(c.Spec)))
             {
                 throw new UserError("Index verification failed. Obsolete indexes were not removed.");
             }
