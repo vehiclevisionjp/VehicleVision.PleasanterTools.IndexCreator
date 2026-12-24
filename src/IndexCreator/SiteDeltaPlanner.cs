@@ -6,5 +6,5 @@ public static class SiteDeltaPlanner
 
     // 明示指定がない実行では共通Sites索引をpruneの範囲へ含めない。
     public static IReadOnlyList<ExistingIndex> Scope(IReadOnlyList<ExistingIndex> existing, bool enabled) =>
-        existing.Where(index => enabled || index.Table != "Sites").ToArray();
+        existing.Where(index => index.Table != "Sites" || enabled && index.Name != SitePermissionPlanner.Candidate.Name).ToArray();
 }

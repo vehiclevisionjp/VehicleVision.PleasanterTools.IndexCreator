@@ -40,6 +40,7 @@ public static class Program
                       /mysql-prefix <1..191>      TEXT prefix length (default: 100)
                       /include-filter-columns     Include filter controls
                       /include-site-delta         Include the shared Sites(TenantId,UpdatedTime) index
+                      /site-permissions           Plan or apply only the Sites inheritance index (SQL Server)
                       /binary-size                Plan or apply only the shared Binaries(TenantId,Size) index
                       /cpu                        Query Store: rank SELECT queries by total CPU time
                       /include-period-calendars   Review interval Calendar branch candidates (plan only)
@@ -58,10 +59,16 @@ public static class Program
                     Only IX_vvplic_<Results|Issues|Wikis>_<id>_<purpose>_<16 hex digits> indexes are managed.
                     With /include-site-delta, IX_vvplic_Sites_0_TenantId_<16 hex digits> is also managed.
                     With /binary-size, only the exact managed Binaries index is in scope.
+                    With /site-permissions, only the Sites inheritance index is planned; prune is unavailable.
                     """);
                 return 0;
             }
             var config = Configuration.Load(options);
+            if (options.SitePermissionOnly && config.Dbms != Dbms.SQLServer)
+            {
+                throw new UserError("/site-permissions requires SQL Server or Azure SQL.");
+            }
+
             if (options.Action == "query-store")
             {
                 return await RunQueryStore(options, config, cancel.Token);
@@ -85,6 +92,7 @@ public static class Program
                 RuntimeLog.WriteLine("INFO: Indexes are created online. Editions without online index operations stop; use /offline only in a maintenance window.");
             }
 
+            var standaloneIndex = options.BinarySizeOnly || options.SitePermissionOnly;
             IReadOnlyList<Site> sites;
             IReadOnlyList<ExistingIndex> existing = [];
             await using var database = options.SitesFile == null ? new Database(config, options.Offline, options.LockTimeout) : null;
@@ -96,17 +104,22 @@ public static class Program
                     await database.AcquireLock(cancel.Token);
                 }
 
-                sites = options.BinarySizeOnly ? [] : await database.ReadSites(cancel.Token);
-                existing = await database.ReadIndexes(cancel.Token, options.BinarySizeOnly);
+                sites = standaloneIndex ? [] : await database.ReadSites(cancel.Token);
+                existing = await database.ReadIndexes(cancel.Token, options.BinarySizeOnly, options.SitePermissionOnly);
             }
             else
             {
                 sites = Json.ReadSites(await File.ReadAllTextAsync(options.SitesFile!, cancel.Token));
             }
 
-            var analysis = options.BinarySizeOnly ? new Analysis([BinarySizePlanner.Candidate], []) : RecordIdLookupPlanner.Complete(
-                new Planner(config.Dbms, options.MinRecords, options.IncludeFilters, options.MysqlPrefix, options.IncludePeriodCalendars).Analyze(sites),
-                sites);
+            var analysis = options switch
+            {
+                { BinarySizeOnly: true } => new Analysis([BinarySizePlanner.Candidate], []),
+                { SitePermissionOnly: true } => new Analysis([SitePermissionPlanner.Candidate], []),
+                _ => RecordIdLookupPlanner.Complete(
+                    new Planner(config.Dbms, options.MinRecords, options.IncludeFilters, options.MysqlPrefix, options.IncludePeriodCalendars).Analyze(sites),
+                    sites)
+            };
             var dashboards = options.IncludeDashboardCalendars ? await database!.ReadDashboardSites(cancel.Token) : Array.Empty<Site>();
             IReadOnlySet<long>? uncertainDashboardSites = null;
             if (options.IncludeScriptQueries)
@@ -139,12 +152,19 @@ public static class Program
             {
                 analysis = new(analysis.Indexes.Append(SiteDeltaPlanner.Candidate).ToArray(), analysis.Diagnostics);
             }
-            existing = SiteDeltaPlanner.Scope(existing, options.IncludeSiteDelta);
+            if (!options.SitePermissionOnly)
+            {
+                existing = SiteDeltaPlanner.Scope(existing, options.IncludeSiteDelta);
+            }
             if (database != null)
             {
                 if (options.BinarySizeOnly)
                 {
                     await database.ValidateBinarySizeColumns(cancel.Token);
+                }
+                else if (options.SitePermissionOnly)
+                {
+                    await database.ValidateSitePermissionColumns(cancel.Token);
                 }
                 else
                 {
@@ -199,7 +219,7 @@ public static class Program
                 RuntimeLog.Write("Apply the listed changes? Type yes: ");
                 if (Console.ReadLine() != "yes") { RuntimeLog.WriteLine("Cancelled. No changes were applied."); return 2; }
             }
-            await database!.Apply(changes, cancel.Token, options.BinarySizeOnly ? null : sites, options.BinarySizeOnly);
+            await database!.Apply(changes, cancel.Token, standaloneIndex ? null : sites, options.BinarySizeOnly, options.SitePermissionOnly);
             RuntimeLog.WriteLine("Completed. Re-run plan to verify the current index configuration.");
             return 0;
         }

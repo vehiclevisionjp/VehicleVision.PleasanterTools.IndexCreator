@@ -57,6 +57,32 @@ var existingDelta = new ExistingIndex("Sites", deltaSpec.Name, deltaSpec.Keys);
 Check(Reconciler.Plan([], SiteDeltaPlanner.Scope([existingDelta], false), true).Count == 0, "Default prune never drops shared Sites index");
 Check(Reconciler.Plan([deltaSpec], [new("Sites", "custom_delta", deltaSpec.Keys)], true).Single().Kind == ChangeKind.Keep, "Custom delta covering index is reused");
 Reject(() => Reconciler.Plan([deltaSpec], [existingDelta with { Keys = [new("UpdatedTime"), new("TenantId")] }], false), "Delta name conflicts fail closed");
+var permissionSpec = SitePermissionPlanner.Candidate;
+var existingPermission = new ExistingIndex("Sites", permissionSpec.Name, permissionSpec.Keys);
+Check(Options.Parse(["plan", "/site-permissions"]).SitePermissionOnly &&
+    Options.Parse(["_rds", "/site-permissions", "/y"]).Action == "apply" &&
+    Options.Parse(["_rds", "/site-permissions", "/c"]).Action == "plan" &&
+    !Options.Parse(["plan"]).SitePermissionOnly, "Site permissions is an explicit live mode");
+foreach (var incompatible in new[] { new[] { "/prune" }, new[] { "/f" }, new[] { "/binary-size" },
+    new[] { "/include-site-delta" }, new[] { "/sites", "fixture.json" } })
+{
+    Reject(() => Options.Parse(["plan", "/site-permissions", .. incompatible]), "Site permissions rejects other index options");
+}
+Reject(() => Options.Parse(["views", "/site-permissions"]), "Site permissions is not a view option");
+Check(IndexSpec.IsManaged("Sites", permissionSpec.Name) &&
+    permissionSpec.Name.StartsWith("IX_vvplic_Sites_0_InheritPermission_", StringComparison.Ordinal) &&
+    !IndexSpec.IsManaged("Sites", "IX_vvplic_Sites_0_InheritPermission_0000000000000000"),
+    "Site permissions owns exactly one name outside the legacy delta namespace");
+Check(Reconciler.Plan([deltaSpec], SiteDeltaPlanner.Scope([existingDelta, existingPermission], true), true)
+    .Single().Kind == ChangeKind.Keep &&
+    Reconciler.Plan([], SiteDeltaPlanner.Scope([existingDelta, existingPermission], false), true).Count == 0,
+    "Both ordinary and delta prune leave the inheritance index out of scope");
+Check(Reconciler.Plan([permissionSpec], [existingPermission with { Name = "custom_permission" }], false)
+    .Single().Kind == ChangeKind.Keep, "A compatible external index is kept");
+Reject(() => Reconciler.Plan([permissionSpec], [existingPermission with { IncludedColumns = ["Title"] }], false),
+    "Same-name inheritance index with extra included columns stops planning");
+Reject(() => Reconciler.Plan([permissionSpec], [existingPermission with { Keys = deltaSpec.Keys }], false),
+    "Same-name inheritance index with different keys stops planning");
 var binarySize = new IndexSpec("Binaries", [new("TenantId"), new("Size")], 0);
 Check(Options.Parse(["_rds", "/binary-size", "/c"]).BinarySizeOnly &&
     !Options.Parse(["plan"]).BinarySizeOnly, "Binary size is a dedicated opt-in index mode");
@@ -552,6 +578,36 @@ if (args.Contains("--integration"))
     Check(Reconciler.Plan([SiteDeltaPlanner.Candidate], deltaCatalog, false).Single().Kind == ChangeKind.Keep, "Shared delta roundtrip on " + dbms);
     Check(!Reconciler.Plan([], SiteDeltaPlanner.Scope(deltaCatalog, false), true).Any(c => c.Spec.Table == "Sites"), "Ordinary prune excludes delta on " + dbms);
     await database.Execute(d.Drop("Sites", SiteDeltaPlanner.Candidate.Name));
+    if (dbms == Dbms.SQLServer)
+    {
+        try
+        {
+            await database.ValidateSitePermissionColumns(default);
+            Check(false, "Missing inheritance columns must stop");
+        }
+        catch (UserError)
+        {
+            Check(true, "Missing inheritance columns stop");
+        }
+        await database.Execute($"ALTER TABLE {d.Table("Sites")} ADD {d.Quote("InheritPermission")} bigint NULL");
+        await database.ValidateSitePermissionColumns(default);
+        var permission = SitePermissionPlanner.Candidate;
+        var permissionCatalog = await database.ReadIndexes(default, sitePermissionOnly: true);
+        Check(permissionCatalog.All(i => i.Table == "Sites"), "Permission catalog is restricted to Sites");
+        var firstPermissions = Reconciler.Plan([permission], permissionCatalog, false);
+        Check(firstPermissions.Single().Kind == ChangeKind.Create, "Missing inheritance index is planned");
+        await database.Apply(firstPermissions, default, sitePermissionOnly: true);
+        permissionCatalog = await database.ReadIndexes(default, sitePermissionOnly: true);
+        Check(Reconciler.Plan([permission], permissionCatalog, false).Single().Kind == ChangeKind.Keep,
+            "Inheritance index roundtrips and repeat apply is a no-op");
+        Check(!SiteDeltaPlanner.Scope(permissionCatalog, true).Any(i => i.Name == permission.Name),
+            "Delta prune never sees the inheritance index");
+        await database.Execute(d.Drop("Sites", permission.Name));
+        await database.Execute($"CREATE INDEX {d.Quote(permission.Name)} ON {d.Table("Sites")} ({string.Join(", ", permission.Keys.Select(k => d.Quote(k.Column)))}) INCLUDE ({d.Quote("Title")})");
+        var conflict = await database.ReadIndexes(default, sitePermissionOnly: true);
+        Reject(() => Reconciler.Plan([permission], conflict, false), "SQL Server catalog exposes a same-name INCLUDE collision");
+        await database.Execute(d.Drop("Sites", permission.Name));
+    }
     var dashboardJson = """{"DashboardParts":[{"Type":4,"CalendarSites":"1","CalendarFromTo":"DateA","View":{}}]}""";
     await database.Execute($"INSERT INTO {d.Table("Sites")} ({d.Quote("SiteId")},{d.Quote("ReferenceType")},{d.Quote("SiteSettings")},{d.Quote("Title")}) VALUES (900,'Dashboards','{dashboardJson}','Synthetic dashboard')");
     var dashboardInputs = await database.ReadDashboardSites(default);
