@@ -16,6 +16,9 @@ Development-only npm dependencies (not included in the distribution):
 markdownlint 0.42.2 - MIT - https://github.com/DavidAnson/markdownlint
 playwright-core 1.65.1 - Apache-2.0 - https://playwright.dev
 
+Test-only NuGet dependency (own; not included in the distribution):
+VehicleVision.PleasanterTools.Core.Cli.Testing 0.9.0 / AGPL-3.0-or-later OR commercial (own; CLI contract checks)
+
 Third-party license texts are in ThirdPartyNotices.txt. Most transitive Microsoft
 packages and System.* packages are MIT; locked versions are in packages.lock.json.
 Microsoft.Data.SqlClient.SNI.runtime 8.0.0 uses Microsoft Software License Terms,

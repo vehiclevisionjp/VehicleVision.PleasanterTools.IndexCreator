@@ -8,7 +8,7 @@ dotnet VehicleVision.PleasanterTools.IndexCreator.dll views /p "C:\web\pleasante
 dotnet VehicleVision.PleasanterTools.IndexCreator.dll _views /p "C:\web\pleasanter\Implem.Pleasanter" /y
 ```
 
-`views` は計画のみ、`_views` / `views-apply` は適用です。`/c` は確認のみ、`/y` は入力の省略です。接続設定はインデックス操作と共通です。適用には対象スキーマでの View 作成・変更権限が必要です。MySQL の本体 owner 接続に標準で付く権限には CREATE VIEW / SHOW VIEW が含まれないため、DB 管理者が追加するか、必要な権限を持つ接続を INDEXCREATOR_CONNECTION_STRING に指定してください。
+`views` は計画のみ、`_views` / `views-apply` は適用です。`/c` は確認のみ、`/y` は入力の省略です。接続設定はインデックス操作と共通です。適用には対象スキーマでの View 作成・変更権限が必要です。MySQL の本体 owner 接続に標準で付く権限には CREATE VIEW / SHOW VIEW が含まれないため、DB 管理者が追加するか、必要な権限を持つ接続を INDEX_CREATOR_CONNECTION_STRING に指定してください。
 
 ## 名前と表示列
 

@@ -248,7 +248,7 @@ public sealed partial class Database
                 await Retry(() => Execute(ViewSql(view), ct), ct);
             }
 
-            RuntimeLog.WriteLine("Updated view " + view.ConsoleName);
+            RuntimeLog.Progress("Updated view " + view.ConsoleName);
         }
         await VerifySnapshot();
         if (prune)
@@ -256,7 +256,7 @@ public sealed partial class Database
             foreach (var name in existing.Where(n => SiteView.IsManaged(n, choices) && !views.Any(v => v.Name == n)))
             {
                 await Retry(() => Execute("DROP VIEW " + dialect.Table(name) + ";", ct), ct);
-                RuntimeLog.WriteLine("Dropped view " + SiteView.ConsoleIdentifier(name));
+                RuntimeLog.Progress("Dropped view " + SiteView.ConsoleIdentifier(name));
             }
         }
     }

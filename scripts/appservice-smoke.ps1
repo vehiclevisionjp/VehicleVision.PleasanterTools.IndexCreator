@@ -16,7 +16,7 @@ Copy-Item examples/sites.json (Join-Path $smokeHome 'sites.json')
 @{ Dbms = 'SQLServer'; OwnerConnectionString = ''; DisableIndexChangeDetection = $true; SqlCommandTimeOut = 3 } | ConvertTo-Json | Set-Content (Join-Path $parameters 'Rds.json') -Encoding utf8
 $app = Join-Path $wwwroot 'IndexCreator/VehicleVision.PleasanterTools.IndexCreator.dll'
 $sites = Join-Path $smokeHome 'sites.json'
-$names = @('WEBSITE_SITE_NAME','WEBSITE_INSTANCE_ID','DOTNET_ENVIRONMENT','INDEXCREATOR_DBMS','INDEXCREATOR_CONNECTION_STRING','PLEASANTER_OwnerConnectionString')
+$names = @('WEBSITE_SITE_NAME','WEBSITE_INSTANCE_ID','DOTNET_ENVIRONMENT','INDEX_CREATOR_DBMS','INDEX_CREATOR_CONNECTION_STRING','PLEASANTER_OwnerConnectionString')
 $previous = @{}
 foreach ($name in $names) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
 $count = 0
@@ -35,27 +35,27 @@ try {
     $env:WEBSITE_SITE_NAME = 'IndexCreator-local-appservice-test'
     $env:WEBSITE_INSTANCE_ID = 'local-test-instance'
     $env:DOTNET_ENVIRONMENT = 'Production'
-    $env:INDEXCREATOR_DBMS = ''
-    $env:INDEXCREATOR_CONNECTION_STRING = ''
+    $env:INDEX_CREATOR_DBMS = ''
+    $env:INDEX_CREATOR_CONNECTION_STRING = ''
     $env:PLEASANTER_OwnerConnectionString = ''
     Push-Location $outside
     try {
-        Invoke-Checked -Arguments @('help') -ExpectedText 'Usage: IndexCreator'
+        Invoke-Checked -Arguments @('help') -ExpectedText 'index-creator <command> \[options\]'
         Invoke-Checked -Arguments @('plan','/sites',$sites) -ExpectedText 'Desired indexes: 3'
         Invoke-Checked -Arguments @('_rds','/p',$pleasanter,'/c','/sites',$sites) -ExpectedText 'Desired indexes: 3'
         Invoke-Checked -Arguments @('views','/p',$pleasanter,'/sites',$sites,'/names','column') -ExpectedText 'View_vvplic_Results_'
         Invoke-Checked -Arguments @('_rds','-p',$pleasanter,'/c','/sites',$sites) -ExpectedText 'Desired indexes: 3'
-        Invoke-Checked -Arguments @('_rds','-bogus','/c','/sites',$sites) -ExpectedExit 2 -ExpectedText 'Options start with /'
+        Invoke-Checked -Arguments @('_rds','-bogus','/c','/sites',$sites) -ExpectedExit 2 -ExpectedText 'Unknown option or argument'
         Invoke-Checked -Arguments @('views','/p',$pleasanter,'/sites',$sites) -ExpectedText 'View_vvplic_Results_'
         Invoke-Checked -Arguments @('choice-lists','/p',$pleasanter,'/sites',$sites) -ExpectedText 'View_vvplic_ChoiceList_Results_100_ClassB_'
         Invoke-Checked -Arguments @('views','/p',$pleasanter,'/sites',$sites,'/exclude-site','100') -ExpectedText 'Excluded sites: 1\.'
         Invoke-Checked -Arguments @('_rds','/p',$pleasanter,'/c','/sites',$sites,'/lock-timeout','3') -ExpectedText 'Desired indexes: 3'
         Invoke-Checked -Arguments @('_rds','/p',$pleasanter,'/lock-timeout','0') -ExpectedExit 2 -ExpectedText 'Lock timeout must be between'
-        $env:INDEXCREATOR_DBMS = 'PostgreSQL'
+        $env:INDEX_CREATOR_DBMS = 'PostgreSQL'
         Invoke-Checked -Arguments @('plan','/sites',$sites) -ExpectedText 'Desired indexes: 2'
-        $env:INDEXCREATOR_DBMS = 'SQLServer'
+        $env:INDEX_CREATOR_DBMS = 'SQLServer'
         $env:PLEASANTER_OwnerConnectionString = 'Server=127.0.0.1,1;Database=Unavailable;User ID=Smoke;Password=PRIVATE_TEST_MARKER_DO_NOT_LOG;Connect Timeout=1;Encrypt=true;TrustServerCertificate=true'
-        Invoke-Checked -Arguments @('plan','/p',$pleasanter) -ExpectedExit 3 -ExpectedText 'Database operation failed'
+        Invoke-Checked -Arguments @('plan','/p',$pleasanter) -ExpectedExit 1 -ExpectedText 'Database operation failed'
         # wwwroot 直下に本体ファイルを置く配置は /p wwwroot で指定する。
         Copy-Item (Join-Path $pleasanter 'App_Data') -Destination $wwwroot -Recurse
         Invoke-Checked -Arguments @('_rds','/p',$wwwroot,'/c','/sites',$sites) -ExpectedText 'Desired indexes: 3'
