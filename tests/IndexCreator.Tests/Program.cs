@@ -20,21 +20,7 @@ void Reject(Action action, string name)
     throw new Exception("FAIL: " + name);
 }
 Site SiteWith(string settings, long count = 20000, string table = "Results") => new(1, table, Json.Parse(settings), count);
-string Normalized(params string[] input) => string.Join(' ', CommonSyntax.Normalize(input));
-Check(Normalized("plan", "--dbms:SQLServer", "-sites=s.json") == "plan /sites s.json /dbms SQLServer", "Common option syntax is rewritten to the existing syntax");
-Check(Normalized("_rds", "--yes", "-P", "/opt/pleasanter") == "_rds /y /p /opt/pleasanter", "Apply actions keep their names and short options");
-Check(Normalized("PLAN", "-C") == "plan /c", "Common syntax ignores case");
-Check(Normalized("plan", "/y") == "plan /y", "Existing syntax is passed through");
-Check(Normalized("plan", "--opt-c") == "plan --opt-c" && Normalized("x-apply-rds", "-y") == "x-apply-rds -y", "Internal placeholder names are not accepted");
-Check(Normalized("plan", "--bogus") == "plan --bogus", "Unknown options keep the existing error");
-Check(Normalized("plan", "-?") == "help" && Normalized("--help") == "help" && Normalized("--version") == "--version", "Common help and version forms");
-using (var completionOut = new StringWriter())
-using (var completionError = new StringWriter())
-{
-    var code = await CommonSyntax.RunCompletionAsync(["completion", "bash"], completionOut, completionError);
-    Check(code == 0 && completionOut.ToString().Contains("include-site-delta", StringComparison.Ordinal)
-        && !completionOut.ToString().Contains("opt-c", StringComparison.Ordinal), "Completion script lists options without placeholders");
-}
+await CliTests.Run(Check);
 var review = Options.Parse(["query-store", "/p", "/opt/pleasanter", "/output", "/tmp/review.sql", "/c"]);
 Check(review.Action == "query-store" && review.Path == "/opt/pleasanter" && review.Output == "/tmp/review.sql" && !review.QueryStoreCpu, "Query Store remains a live read-only action");
 Check(Options.Parse(["query-store", "/cpu", "/c"]).QueryStoreCpu, "CPU ranking is explicit and permits the read-only alias");
@@ -375,8 +361,7 @@ finally { Directory.Delete(configRoot, true); }
 Reject(() => Options.Parse(["apply", "/sites", "sites.json"]), "Offline apply refused");
 Reject(() => Options.Parse(["plan", "/mysql-prefix", "0"]), "Invalid prefix");
 Reject(() => Options.Parse(["plan", "/unknown"]), "Unknown option");
-Reject(() => Options.Parse(["plan", "--min-records", "5"]), "The former -- options are not accepted");
-Reject(() => Options.Parse(["_rds", "-y"]), "The former -y is not accepted");
+Check(Options.Parse(["plan", "--min-records", "5"]).MinRecords == 5, "Common long options");
 Check(Options.Parse(["plan", "/output", "/tmp/plan.sql"]).Output == "/tmp/plan.sql", "Path options take a value that starts with a slash");
 Reject(() => Options.Parse(["plan", "/min-records", "/y"]), "A non-path option does not swallow the next option");
 Check(Options.Parse(["views"]).ColumnNames == "label" && Options.Parse(["_views", "/names", "column"]).ColumnNames == "column", "Column names default to display names");
@@ -528,6 +513,7 @@ if (args.Contains("--integration"))
         await database.Execute($"INSERT INTO {d.Table("Sites")} ({d.Quote("SiteId")},{d.Quote("ReferenceType")},{d.Quote("SiteSettings")},{d.Quote("Title")}) VALUES ({(table == "Results" ? 1 : table == "Issues" ? 2 : 3)},'{table}', '{{\"Columns\":[{{\"ColumnName\":\"ClassA\",\"ChoicesText\":\"A\"}}],\"Views\":[{{\"ColumnFilterHash\":{{\"ClassA\":\"A\"}}}}]}}', 'Test site')");
         await database.Execute($"CREATE INDEX {d.Quote("standard_" + table)} ON {d.Table(table)} ({d.Quote(table[..^1] + "Id")})");
     }
+    await CliTests.RunIntegration(dbms, cs, schema, database, Check);
     await database.AcquireLock(default);
     await database.Execute($"CREATE TABLE {d.Table("Binaries")} ({d.Quote("BinaryId")} bigint PRIMARY KEY, {d.Quote("TenantId")} int NOT NULL, {d.Quote("Size")} bigint NULL)");
     await database.Execute($"INSERT INTO {d.Table("Binaries")} VALUES (1,1,200),(2,1,200),(3,1,NULL),(4,2,1000),(5,3,NULL)");

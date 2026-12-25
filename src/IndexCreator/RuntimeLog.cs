@@ -3,6 +3,7 @@ using System.Text;
 using NLog;
 using NLog.Config;
 using NLog.Targets;
+using VehicleVision.PleasanterTools.Core.Cli;
 
 namespace VehicleVision.PleasanterTools.IndexCreator;
 
@@ -24,21 +25,34 @@ public static class RuntimeLog
         logger = LogManager.GetLogger("IndexCreator");
         logger.Info("IndexCreator execution started.");
     }
-    public static void WriteLine(string message)
+    /// <summary>実行中のコマンドの出力先。</summary>
+    internal static CliOutput? Output { get; set; }
+
+    public static void Info(string message)
     {
-        logger?.Info(message);
-        Console.WriteLine(message);
+        // A log failure must not stop the console output that reports the result.
+        try { logger?.Info(message); } catch (Exception) { }
     }
-    public static void Write(string message)
+    /// <summary>適用の進行表示（stderr）。</summary>
+    public static void Progress(string message)
     {
-        logger?.Info(message);
-        Console.Write(message);
+        if (Output is null)
+        {
+            Console.Error.WriteLine(message);
+            return;
+        }
+
+        Output.Progress(message);
     }
-    public static void Error(string message)
+    public static void Warn(string message)
     {
-        // Report a log failure without recursively attempting another file write.
-        try { logger?.Error(message); } catch (Exception) { }
-        Console.Error.WriteLine(message);
+        if (Output is null)
+        {
+            Console.Error.WriteLine("[WARN] " + message);
+            return;
+        }
+
+        Output.Warn(message);
     }
     public static void Shutdown()
     {

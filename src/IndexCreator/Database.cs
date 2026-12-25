@@ -275,7 +275,7 @@ public sealed partial class Database : IAsyncDisposable
             }
 
             await Retry(() => Execute(dialect.Create(c.Spec, lockTimeout), ct), ct);
-            RuntimeLog.WriteLine("Created " + c.Name);
+            RuntimeLog.Progress("Created " + c.Name);
         }
         var refreshed = await ReadIndexes(ct, binarySizeOnly, sitePermissionOnly);
         foreach (var c in changes.Where(c => c.Kind is not ChangeKind.Drop))
@@ -297,7 +297,7 @@ public sealed partial class Database : IAsyncDisposable
             }
 
             await Retry(() => Execute(dialect.Drop(c.Spec.Table, c.Name), ct), ct);
-            RuntimeLog.WriteLine("Dropped " + c.Name);
+            RuntimeLog.Progress("Dropped " + c.Name);
         }
     }
     public async Task SetLockTimeout(bool enabled, CancellationToken ct)
@@ -319,7 +319,7 @@ public sealed partial class Database : IAsyncDisposable
             try { await action(); return; }
             catch (DbException e) when (IsLockTimeout(e) && attempt < 3)
             {
-                RuntimeLog.WriteLine($"Lock wait limit reached. Retrying ({attempt}/2).");
+                RuntimeLog.Warn($"Lock wait limit reached. Retrying ({attempt}/2).");
                 await Task.Delay(TimeSpan.FromSeconds(lockTimeout * attempt), ct);
             }
             catch (DbException e) when (IsLockTimeout(e)) { throw new UserError("Could not obtain a database lock within the wait limit. Completed steps remain applied; re-run when the workload is lighter."); }

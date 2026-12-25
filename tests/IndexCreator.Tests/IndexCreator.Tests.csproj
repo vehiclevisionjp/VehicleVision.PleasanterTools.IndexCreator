@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup><PackageReference Include="VehicleVision.PleasanterTools.Core.Cli.Testing" Version="0.9.0" /></ItemGroup>
   <ItemGroup><ProjectReference Include="../../src/IndexCreator/IndexCreator.csproj" /></ItemGroup>
 </Project>
